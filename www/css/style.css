@@ -251,6 +251,20 @@ html, body {
   color: #1c1202; box-shadow: 0 0 18px rgba(245,200,105,0.7);
 }
 
+.act-btn:disabled, .shop-btn:disabled {
+  opacity: 0.45; cursor: not-allowed; filter: grayscale(0.6);
+}
+.combat-top-alert {
+  opacity: 0; pointer-events: none; text-align: center;
+  padding: 4px 10px; border-radius: 999px;
+  background: rgba(8, 16, 28, 0.88); border: 1px solid rgba(56, 232, 255, 0.55);
+  font-size: 10.5px; font-weight: 800; color: #e2f8ff;
+  transition: opacity 0.25s ease;
+}
+.combat-top-alert.show { opacity: 1; }
+.combat-top-alert.danger {
+  background: rgba(110, 14, 22, 0.90); border-color: #ff6050; color: #ffe8d6;
+}
 #pause-modal, #result-modal { align-items: center; justify-content: center; text-align: center; }
 .res-box {
   width: 88%; padding: 18px 15px; border-radius: 16px;

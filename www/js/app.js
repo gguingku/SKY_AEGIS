@@ -1,63 +1,79 @@
 // ============================================================================
-// SKY AEGIS v0.3 — 2.5D 격납고 · 동적 13대 거점 · 성장/저장 · 지형 공명 전투 통합 컨트롤러
+// SKY AEGIS v0.3.1 — 천안 마스터 통합 컨트롤러
+// - 일일 무료 보급 3회 제한 · 판당 부활 1회 제한 · 패배 보상 30% 이하 제한
+// - 최대 강화(LV.5) 버튼 MAX 비활성화(재화 차감 버그 차단)
+// - 전투 중 화면 중앙 배너 제거(최상단 얇은 상태 띠) · 앱 전환/뒤로가기 자동 일시정지
 // ============================================================================
 
-import { FIGHTERS, ENEMIES, COMMON_BOSSES, REGIONS_13 } from './data.js';
-import { resolveSafeRegion, computeDynamicRegions } from './security.js';
-import { loadSave, writeSave } from './storage.js';
+import { FIGHTERS, ENEMIES, COMMON_BOSSES, CHEONAN_SECTORS } from './data.js';
+import { resolveSafeRegion } from './security.js';
+import { loadSave, writeSave, getTodayKey } from './storage.js';
 import { sfx } from './sfx.js';
 import { CombatEngine } from './combat.js';
 
+const MAX_UPGRADE_LV = 5;
+const DAILY_SUPPLY_LIMIT = 3;
+
 const I18N = {
   ko: {
-    btnMap: '13대 거점', btnSortie: '출격',
+    btnMap: '천안 3대 거점', btnSortie: '출격',
     statFire: '화력', statSpeed: '기동', statRadar: '레이더',
     actWeapon: '무기 강화', actRadar: '레이더 강화', actSat: '실사 위성',
-    btnReward: '🎁 무료 보급 (+600)', btnIap: '💎 파일럿 상점',
-    mapTitle: '전국 13대 거점 작전 지도',
-    mapSub: '내 본부가 1단계(입문)이며 멀수록 13단계로 강해집니다. 북한·군사보안구역 영구 차단.',
-    btnAutoLocate: '📍 현재 위치 안전 본부 자동 탐색',
+    btnIap: '💎 파일럿 상점',
+    mapTitle: '충남 천안 3대 마스터 거점',
+    mapSub: '야우리·천호지·독립기념관 안전 구역 순회 (북한·군사보안구역 영구 차단)',
+    btnAutoLocate: '📍 현재 위치 안전 거점 확인 (GPS)',
     btnClose: '닫기', btnPause: '일시정지', btnResume: '전투 재개', btnBack: '격납고 복귀',
     empReady: '⚡ EMP 발동', empCharging: 'EMP',
-    victoryTitle: '거점 탈환 성공!', defeatTitle: '기체 귀환 · 재정비',
-    btnRevive: '🎬 보상형 부활', btnDouble: '🎬 승리 보상 2배', btnRetry: '다시 출격',
+    victoryTitle: '천안 거점 탈환 성공!', defeatTitle: '기체 귀환 · 재정비',
+    btnRevive: '🎬 보상형 부활 (판당 1회)', btnReviveUsed: '부활 사용 완료',
+    btnDouble: '🎬 승리 보상 2배', btnRetry: '다시 출격',
     toastUnlockShip: '해금 완료! 이제 출격할 수 있습니다.',
-    toastNeedCr: '크레딧이 부족합니다. 전투나 무료 보급으로 모아보세요!',
+    toastNeedCr: '크레딧이 부족합니다!',
+    toastMax: '이미 최고 레벨(MAX)입니다.',
     toastUpW: '무기 강화 완료! LV.', toastUpR: '레이더 강화 완료! LV.',
-    toastSatOn: '🛰️ 실사 위성지도(Esri) 활성화!', toastSatOff: '🗺️ 전술 레이더 지도(CARTO Dark) 전환',
-    toastRew: '🎁 보상형 보급 상자 수령 (+600 CR)', toastIap: '💎 파일럿 상점 (광고 제거 · 시즌 패스 · 기체 스킨)',
-    locDenied: '위치 권한 미허용 → 안전 본부 [천안]으로 자동 안내했습니다.',
-    locBlocked: '보안·금지 구역 차단 → 가장 가까운 안전 거점으로 자동 안내했습니다.',
-    locSafe: '가장 가까운 안전 작전 거점을 본부(1단계)로 설정했습니다.'
+    toastSatOn: '🛰️ 실사 항공사진(VWorld 천안) 선명 모드 ON',
+    toastSatOff: '🗺️ 전술 다크 모드 전환',
+    toastRew: '🎁 무료 보급 상자 수령 (+600 CR)',
+    toastRewLimit: '오늘의 무료 보급(3회)을 모두 수령했습니다. 내일 다시 이용해 주세요!',
+    toastIap: '💎 파일럿 상점 (광고 제거 · 시즌 패스 · 기체 스킨)',
+    locDenied: '위치 권한 미허용 → 천안 본부(야우리) 안전 구역으로 안내했습니다.',
+    locBlocked: '보안·금지 구역 차단 → 천안 안전 구역으로 자동 안내했습니다.',
+    locSafe: '현재 위치 확인 완료 → 천안 안전 작전 구역과 연결되었습니다.'
   },
   en: {
-    btnMap: '13 Hubs', btnSortie: 'Sortie',
+    btnMap: 'Cheonan Hubs', btnSortie: 'Sortie',
     statFire: 'FIRE', statSpeed: 'SPEED', statRadar: 'RADAR',
     actWeapon: 'Weapon Up', actRadar: 'Radar Up', actSat: 'Satellite',
-    btnReward: '🎁 Free Supply (+600)', btnIap: '💎 Pilot Shop',
-    mapTitle: '13 National Tactical Hubs',
-    mapSub: 'Your HQ starts at Tier 1 and scales to Tier 13 by distance. North of MDL & security zones blocked.',
-    btnAutoLocate: '📍 Auto-Locate Nearest Safe HQ',
-    btnClose: 'Close', btnPause: 'Pause', btnResume: 'Resume', btnBack: 'Hangar',
+    btnIap: '💎 Pilot Shop',
+    mapTitle: 'Cheonan 3 Master Sectors',
+    mapSub: 'Yauri · Cheonhoji · Independence Hall safe patrol (North of MDL & restricted zones blocked)',
+    btnAutoLocate: '📍 Verify Current Safe Location (GPS)',
+    btnClose: 'Close', btnPause: 'Paused', btnResume: 'Resume', btnBack: 'Hangar',
     empReady: '⚡ FIRE EMP', empCharging: 'EMP',
     victoryTitle: 'SECTOR LIBERATED!', defeatTitle: 'EMERGENCY RETURN',
-    btnRevive: '🎬 Reward Revive', btnDouble: '🎬 2x Reward', btnRetry: 'Sortie Again',
+    btnRevive: '🎬 Reward Revive (1/Run)', btnReviveUsed: 'Revive Used',
+    btnDouble: '🎬 2x Victory Reward', btnRetry: 'Sortie Again',
     toastUnlockShip: 'Unlocked! Ready for sortie.',
-    toastNeedCr: 'Not enough Credits. Earn via combat or Supply Crate!',
+    toastNeedCr: 'Not enough Credits!',
+    toastMax: 'Already at MAX level.',
     toastUpW: 'Weapon Upgraded! LV.', toastUpR: 'Radar Upgraded! LV.',
-    toastSatOn: '🛰️ Real Satellite Imagery Enabled!', toastSatOff: '🗺️ CARTO Dark Tactical Map Enabled',
-    toastRew: '🎁 Rewarded Supply Crate (+600 CR)', toastIap: '💎 Pilot Store (Remove Ads · Season Pass · Skins)',
-    locDenied: 'Location denied → Routed to Safe HQ [Cheonan].',
-    locBlocked: 'Restricted security zone blocked → Routed to nearest safe hub.',
-    locSafe: 'Set nearest safe tactical hub as HQ (Tier 1).'
+    toastSatOn: '🛰️ VWorld Cheonan Satellite Mode ON',
+    toastSatOff: '🗺️ Tactical Dark Mode ON',
+    toastRew: '🎁 Free Supply Crate (+600 CR)',
+    toastRewLimit: 'Daily free supply limit (3/3) reached. Come back tomorrow!',
+    toastIap: '💎 Pilot Store (Remove Ads · Season Pass · Skins)',
+    locDenied: 'Location denied → Routed to Cheonan Safe HQ.',
+    locBlocked: 'Restricted security zone blocked → Routed to Cheonan Safe Sector.',
+    locSafe: 'Location verified → Connected to Cheonan Safe Sector.'
   }
 };
 
 const save = loadSave();
 sfx.setEnabled(save.soundOn);
 
-let dynamicRegions = computeDynamicRegions(save.hqRegionId);
 let lastResultReward = 0;
+let alertTimer = null;
 
 const layerBg = document.getElementById('layer-bg');
 const layerShip = document.getElementById('layer-ship');
@@ -67,6 +83,7 @@ const bracketL = document.getElementById('bracket-left');
 const bracketR = document.getElementById('bracket-right');
 const toastEl = document.getElementById('unlock-toast');
 const combatStage = document.getElementById('combat-stage');
+const combatAlertBar = document.getElementById('combat-top-alert');
 const mapModal = document.getElementById('map-modal');
 const pauseModal = document.getElementById('pause-modal');
 const resultModal = document.getElementById('result-modal');
@@ -76,25 +93,33 @@ function showToast(msg, isGold = false) {
   toastEl.textContent = msg;
   toastEl.className = isGold ? 'show gold' : 'show';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toastEl.className = ''; }, 2500);
+  toastTimer = setTimeout(() => { toastEl.className = ''; }, 2400);
+}
+
+function showCombatTopAlert(text, isDanger = false) {
+  combatAlertBar.textContent = text;
+  combatAlertBar.className = isDanger ? 'combat-top-alert show danger' : 'combat-top-alert show';
+  clearTimeout(alertTimer);
+  alertTimer = setTimeout(() => { combatAlertBar.className = 'combat-top-alert'; }, 2200);
 }
 
 function getSelectedShip() {
   return FIGHTERS.find(f => f.id === save.selectedShipId) || FIGHTERS[0];
 }
 function getSelectedRegion() {
-  return dynamicRegions.find(r => r.id === save.selectedRegionId) || dynamicRegions[0];
+  return CHEONAN_SECTORS.find(r => r.id === save.selectedRegionId) || CHEONAN_SECTORS[0];
 }
 function persist() { writeSave(save); }
 
-// 전투 엔진 초기화
 const combat = new CombatEngine(document.getElementById('combat-canvas'), {
+  onAlert(text, isDanger) {
+    showCombatTopAlert(text, isDanger);
+  },
   onHud(hud) {
     document.getElementById('hud-score').textContent = hud.score.toLocaleString();
-    document.getElementById('hud-sector').textContent = `S${hud.sector}/5 · ${hud.kills}/${hud.targetKills}`;
+    document.getElementById('hud-sector').textContent = `S${hud.sector}/5 · P${hud.power} · ${hud.kills}/${hud.targetKills}`;
     document.getElementById('hud-hp-bar').style.width = `${(hud.hp / hud.maxHp) * 100}%`;
 
-    // 3열 지형 숙련 미니 바 (MK.1 -> MK.3 자동 진화)
     for (const el of ['water', 'electric', 'forest']) {
       const m = hud.mastery[el];
       const cell = document.getElementById(`m-${el}`);
@@ -119,9 +144,11 @@ const combat = new CombatEngine(document.getElementById('combat-canvas'), {
       bossWrap.style.display = 'none';
     }
   },
-  onFinish({ victory, score, region }) {
+  onFinish({ victory, score, region, revivedThisRun }) {
     if (score > save.highScore) save.highScore = score;
-    lastResultReward = victory ? region.rewardCredits : Math.round(score * 0.15);
+    // ★ 보상 밸런스 정상화: 패배 보상은 승리 보상의 30% 이하로 엄격 제한!
+    const maxDefeatReward = Math.floor(region.rewardCredits * 0.30);
+    lastResultReward = victory ? region.rewardCredits : Math.min(maxDefeatReward, Math.round(score * 0.08));
     save.credits += lastResultReward;
     if (victory && !save.clearedRegions.includes(region.id)) {
       save.clearedRegions.push(region.id);
@@ -132,21 +159,30 @@ const combat = new CombatEngine(document.getElementById('combat-canvas'), {
 
     document.getElementById('res-title').textContent = victory ? I18N[save.lang].victoryTitle : I18N[save.lang].defeatTitle;
     document.getElementById('res-detail').textContent =
-      `${region[save.lang].city} (LV.${region.tier}) · SCORE ${score.toLocaleString()} · +${lastResultReward} CR`;
+      `${region[save.lang].city} · SCORE ${score.toLocaleString()} · +${lastResultReward} CR`;
+
     const bonusBtn = document.getElementById('btn-res-bonus');
-    bonusBtn.textContent = victory ? I18N[save.lang].btnDouble : I18N[save.lang].btnRevive;
-    bonusBtn.dataset.mode = victory ? 'double' : 'revive';
-    bonusBtn.disabled = false;
+    if (victory) {
+      bonusBtn.textContent = I18N[save.lang].btnDouble;
+      bonusBtn.dataset.mode = 'double';
+      bonusBtn.disabled = false;
+    } else {
+      // ★ 판당 부활 1회 엄격 제한!
+      bonusBtn.dataset.mode = 'revive';
+      bonusBtn.disabled = !!revivedThisRun;
+      bonusBtn.textContent = revivedThisRun ? I18N[save.lang].btnReviveUsed : I18N[save.lang].btnRevive;
+    }
     resultModal.classList.add('open');
   }
 });
 
-// 전체 47개 게임 에셋 프리로드
+// 전체 에셋 프리로드
 const allAssetUrls = [
+  'assets/maps/cheonan_vworld_loop.jpg',
   ...FIGHTERS.flatMap(f => [f.showroom, f.sprites.center, f.sprites.left, f.sprites.right]),
   ...ENEMIES.map(e => e.sprite),
   ...COMMON_BOSSES.flatMap(b => [b.sprite, b.pillarSprite]),
-  ...REGIONS_13.map(r => r.bossSprite),
+  ...CHEONAN_SECTORS.map(r => r.bossSprite),
   'assets/hangar/overlay_radar_holo_ring.png',
   'assets/hangar/overlay_weapon_bracket.png'
 ];
@@ -155,12 +191,35 @@ combat.preload(allAssetUrls).then(res => {
   window.__SKY_AEGIS_ASSET_CHECK__ = { total: res.length, brokenCount: broken.length, broken };
 });
 
+// ★ 앱 전환 / 뒤로가기 시 자동 일시정지 처리!
+function autoPauseIfFighting() {
+  if (combat.running && !combat.paused) {
+    combat.setPaused(true);
+    pauseModal.classList.add('open');
+  }
+}
+window.__SKY_AEGIS_AUTO_PAUSE__ = autoPauseIfFighting;
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPauseIfFighting(); });
+window.addEventListener('blur', autoPauseIfFighting);
+
 function updateHeader() {
   document.getElementById('hud-credits').textContent = `CR ${save.credits.toLocaleString()}`;
   document.getElementById('btn-sfx').textContent = save.soundOn ? '🔊' : '🔇';
   const r = getSelectedRegion();
   document.getElementById('active-region-chip').textContent =
     `📍 [LV.${r.tier}] ${r[save.lang].city} · ${r[save.lang].boss}`;
+
+  // 일일 무료 보급 남은 횟수 표시 (하루 3회 제한)
+  if (save.dailySupplyDate !== getTodayKey()) {
+    save.dailySupplyDate = getTodayKey();
+    save.dailySupplyCount = 0;
+  }
+  const remain = Math.max(0, DAILY_SUPPLY_LIMIT - save.dailySupplyCount);
+  const rewBtn = document.getElementById('btn-reward');
+  rewBtn.disabled = remain <= 0;
+  rewBtn.textContent = save.lang === 'ko'
+    ? `🎁 무료 보급 (${remain}/${DAILY_SUPPLY_LIMIT})`
+    : `🎁 Free Supply (${remain}/${DAILY_SUPPLY_LIMIT})`;
 }
 
 function applyLang() {
@@ -218,17 +277,20 @@ function selectShip(shipId, fx = true) {
   document.getElementById('bar-speed').style.width = `${f.stats.speed}%`;
   document.getElementById('bar-radar').style.width = `${radar}%`;
 
-  // 출격 버튼: 잠긴 기체면 해금 가격 표시!
   const sortieBtn = document.getElementById('btn-sortie');
-  if (unlocked) {
-    sortieBtn.textContent = I18N[save.lang].btnSortie;
-  } else {
-    sortieBtn.textContent = `🔓 ${f.cost} CR`;
-  }
+  sortieBtn.textContent = unlocked ? I18N[save.lang].btnSortie : `🔓 ${f.cost} CR`;
 
-  document.getElementById('tag-weapon').textContent = `LV.${save.upgrades.weapon} (${save.upgrades.weapon * 400})`;
-  document.getElementById('tag-radar').textContent  = `LV.${save.upgrades.radar} (${save.upgrades.radar * 400})`;
-  document.getElementById('tag-sat').textContent    = save.satelliteMapOn ? 'ON' : 'OFF';
+  // ★ 최대 강화(LV.5) 도달 시 버튼 비활성화(MAX) 처리 — 재화 차감 버그 원천 차단!
+  const wBtn = document.getElementById('btn-weapon');
+  const rBtn = document.getElementById('btn-radar');
+  const wMax = save.upgrades.weapon >= MAX_UPGRADE_LV;
+  const rMax = save.upgrades.radar >= MAX_UPGRADE_LV;
+  wBtn.disabled = wMax;
+  rBtn.disabled = rMax;
+  document.getElementById('tag-weapon').textContent = wMax ? 'MAX' : `LV.${save.upgrades.weapon} (${save.upgrades.weapon * 400})`;
+  document.getElementById('tag-radar').textContent  = rMax ? 'MAX' : `LV.${save.upgrades.radar} (${save.upgrades.radar * 400})`;
+
+  document.getElementById('tag-sat').textContent = save.satelliteMapOn ? 'ON' : 'OFF';
   document.getElementById('btn-sat').classList.toggle('on', save.satelliteMapOn);
   radarRing.classList.toggle('gold-mode', save.satelliteMapOn);
   if (!save.satelliteMapOn && save.upgrades.radar > 1) radarRing.classList.add('active');
@@ -237,19 +299,17 @@ function selectShip(shipId, fx = true) {
 }
 
 function renderRegionList() {
-  dynamicRegions = computeDynamicRegions(save.hqRegionId);
   const list = document.getElementById('region-list');
   list.innerHTML = '';
-  dynamicRegions.forEach(r => {
+  CHEONAN_SECTORS.forEach(r => {
     const card = document.createElement('button');
     card.className = 'region-item' + (r.id === save.selectedRegionId ? ' active' : '');
     const cleared = save.clearedRegions.includes(r.id) ? ' ✅' : '';
-    const hqTag = r.isHQ ? ' 🏠HQ' : ` · ${r.distFromHqKm}km`;
     card.innerHTML = `
       <img class="region-boss-thumb" src="${r.bossSprite}" alt="" />
       <div>
-        <div class="region-city">[LV.${r.tier}] ${r[save.lang].city}${hqTag}${cleared}</div>
-        <div class="region-lm">${r[save.lang].landmark} · ${r.enemyTarget}기 돌파</div>
+        <div class="region-city">[LV.${r.tier}] ${r[save.lang].city}${cleared}</div>
+        <div class="region-lm">${r[save.lang].landmark} · 3단계 보스 결전</div>
         <div class="region-boss">BOSS: ${r[save.lang].boss} (+${r.rewardCredits} CR)</div>
       </div>`;
     card.onclick = () => {
@@ -258,71 +318,63 @@ function renderRegionList() {
       updateHeader();
       renderRegionList();
       mapModal.classList.remove('open');
-      showToast(`📍 [LV.${r.tier}] ${r[save.lang].city}`);
+      showToast(`📍 ${r[save.lang].city} · ${r[save.lang].boss}`);
     };
     list.appendChild(card);
   });
 }
 
-// 버튼 이벤트
 document.getElementById('btn-lang').onclick = () => {
   save.lang = save.lang === 'ko' ? 'en' : 'ko';
-  persist();
-  applyLang();
+  persist(); applyLang();
 };
 document.getElementById('btn-sfx').onclick = () => {
-  save.soundOn = !save.soundOn;
-  sfx.setEnabled(save.soundOn);
-  persist();
-  updateHeader();
+  save.soundOn = !save.soundOn; sfx.setEnabled(save.soundOn); persist(); updateHeader();
 };
 document.getElementById('btn-map').onclick = () => mapModal.classList.add('open');
 document.getElementById('btn-map-close').onclick = () => mapModal.classList.remove('open');
 
 document.getElementById('btn-auto-locate').onclick = () => {
   const applyRes = res => {
-    save.hqRegionId = res.region.id;
-    save.selectedRegionId = res.region.id;
+    save.selectedRegionId = 1; // 천안 마스터 거점으로 안전 안내
     persist();
-    renderRegionList();
-    updateHeader();
+    renderRegionList(); updateHeader();
     if (res.reason === 'north_korea_blocked' || res.reason === 'security_facility_blocked') {
       showToast(I18N[save.lang].locBlocked, true);
     } else if (res.reason === 'permission_denied') {
       showToast(I18N[save.lang].locDenied);
     } else {
-      showToast(`${I18N[save.lang].locSafe} [${res.region[save.lang].city}]`);
+      showToast(I18N[save.lang].locSafe);
     }
   };
   if (!navigator.geolocation) return applyRes(resolveSafeRegion(null, null));
   navigator.geolocation.getCurrentPosition(
     pos => applyRes(resolveSafeRegion(pos.coords.latitude, pos.coords.longitude)),
     () => applyRes(resolveSafeRegion(null, null)),
-    { timeout: 4500 }
+    { timeout: 5000 }
   );
 };
 
-// 크레딧 성장 업그레이드 (무기 · 레이더) & 실사 위성 토글
 document.getElementById('btn-weapon').onclick = () => {
+  if (save.upgrades.weapon >= MAX_UPGRADE_LV) return showToast(I18N[save.lang].toastMax);
   const cost = save.upgrades.weapon * 400;
   if (save.credits < cost) return showToast(I18N[save.lang].toastNeedCr);
   save.credits -= cost;
-  save.upgrades.weapon = Math.min(5, save.upgrades.weapon + 1);
-  persist();
-  sfx.pickup();
+  save.upgrades.weapon += 1;
+  persist(); sfx.pickup();
   bracketL.classList.add('active'); bracketR.classList.add('active');
-  setTimeout(() => { bracketL.classList.remove('active'); bracketR.classList.remove('active'); }, 2200);
+  setTimeout(() => { bracketL.classList.remove('active'); bracketR.classList.remove('active'); }, 2000);
   updateHeader(); selectShip(save.selectedShipId, false);
   showToast(I18N[save.lang].toastUpW + save.upgrades.weapon);
 };
 
 document.getElementById('btn-radar').onclick = () => {
+  if (save.upgrades.radar >= MAX_UPGRADE_LV) return showToast(I18N[save.lang].toastMax);
   const cost = save.upgrades.radar * 400;
   if (save.credits < cost) return showToast(I18N[save.lang].toastNeedCr);
   save.credits -= cost;
-  save.upgrades.radar = Math.min(5, save.upgrades.radar + 1);
-  persist();
-  sfx.pickup();
+  save.upgrades.radar += 1;
+  persist(); sfx.pickup();
   radarRing.classList.add('active');
   updateHeader(); selectShip(save.selectedShipId, false);
   showToast(I18N[save.lang].toastUpR + save.upgrades.radar);
@@ -345,13 +397,22 @@ document.getElementById('btn-sat').onclick = () => {
   selectShip(save.selectedShipId, false);
 };
 
+// ★ 무료 보급 상자 하루 3회 제한!
 document.getElementById('btn-reward').onclick = () => {
-  save.credits += 600; persist(); sfx.pickup(); updateHeader();
+  if (save.dailySupplyDate !== getTodayKey()) {
+    save.dailySupplyDate = getTodayKey();
+    save.dailySupplyCount = 0;
+  }
+  if (save.dailySupplyCount >= DAILY_SUPPLY_LIMIT) {
+    return showToast(I18N[save.lang].toastRewLimit);
+  }
+  save.dailySupplyCount += 1;
+  save.credits += 600;
+  persist(); sfx.pickup(); updateHeader();
   showToast(I18N[save.lang].toastRew);
 };
 document.getElementById('btn-iap').onclick = () => showToast(I18N[save.lang].toastIap, true);
 
-// 출격 또는 기체 해금
 function launchSortie() {
   const f = getSelectedShip();
   if (!save.unlockedShips.includes(f.id)) {
@@ -359,11 +420,8 @@ function launchSortie() {
     save.credits -= f.cost;
     save.unlockedShips.push(f.id);
     if (f.unlocksSatellite) save.satelliteMapOn = true;
-    persist();
-    sfx.solarOverdrive();
-    renderShipSelector();
-    updateHeader();
-    selectShip(f.id, false);
+    persist(); sfx.solarOverdrive();
+    renderShipSelector(); updateHeader(); selectShip(f.id, false);
     showToast(`${f[save.lang].name} ${I18N[save.lang].toastUnlockShip}`, true);
     return;
   }
@@ -372,7 +430,7 @@ function launchSortie() {
   pauseModal.classList.remove('open');
   combatStage.classList.add('open');
   const r = getSelectedRegion();
-  document.getElementById('hud-region-tag').textContent = `[LV.${r.tier}] ${r[save.lang].city}`;
+  document.getElementById('hud-region-tag').textContent = r[save.lang].city;
   combat.start({
     fighter: f,
     region: r,
@@ -407,19 +465,16 @@ document.getElementById('btn-res-hangar').onclick = () => {
 document.getElementById('btn-res-bonus').onclick = e => {
   const mode = e.currentTarget.dataset.mode;
   if (mode === 'revive') {
-    resultModal.classList.remove('open');
-    combat.revivePlayer();
+    if (combat.revivePlayer()) resultModal.classList.remove('open');
   } else {
     e.currentTarget.disabled = true;
     save.credits += lastResultReward;
-    persist();
-    updateHeader();
-    sfx.pickup();
+    persist(); updateHeader(); sfx.pickup();
     showToast(`🎬 +${lastResultReward} CR (2x)`, true);
   }
 };
 
-// 2.5D 패럴랙스 & 안개 입자
+// 2.5D 패럴랙스
 const vp = document.getElementById('showroom-viewport');
 let tx = 0, ty = 0, cx = 0, cy = 0;
 function setPtr(x, y) {
@@ -434,7 +489,7 @@ const mc = document.getElementById('mist-canvas'), mctx = mc.getContext('2d');
 let pts = [];
 function resizeMist() {
   mc.width = vp.clientWidth || 420; mc.height = vp.clientHeight || 340;
-  pts = Array.from({ length: 26 }, () => ({
+  pts = Array.from({ length: 24 }, () => ({
     x: Math.random() * mc.width, y: Math.random() * mc.height,
     r: Math.random() * 1.8 + 0.6, vx: (Math.random() - 0.5) * 0.25, vy: -Math.random() * 0.3 - 0.08, a: Math.random() * 0.5 + 0.15
   }));

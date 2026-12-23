@@ -1,108 +1,64 @@
 // ============================================================================
-// SKY AEGIS v0.3 — 실제 지도 배경 타일 렌더러
-// - 기본: 비용 0원 전술 레이더 지도 (CARTO Dark All)
-// - 5호기/위성 해금 토글 ON: 실사 위성지도 (Esri World Imagery)
-// - 오프라인/타일 로딩 중에도 끊김 없는 전술 레이더 그리드 폴백
+// SKY AEGIS v0.3.1 — 천안 전용 오프라인 내장 위성 배경 (국토교통부 VWorld 기준)
+// - 상업용 라이선스 문제가 있는 CARTO/Esri 무단 호출 완전 제거
+// - 천안 안전 민간 구역(야우리·천호지·신불당·독립기념관)만 초저속(1/3 이하) 순회
+// - 북한·군사/보안 구역 노출 0%, 오프라인 100% 작동
 // ============================================================================
 
 export class TacticalMapBackground {
   constructor() {
-    this.cache = new Map();
-    this.zoom = 13;
-    this.lat = 36.8151;
-    this.lng = 127.1139;
+    this.img = new Image();
+    this.loaded = false;
+    this.img.onload = () => { this.loaded = true; };
+    this.img.src = 'assets/maps/cheonan_vworld_loop.jpg';
     this.useSatellite = false;
-    this.offsetPx = 0;
+    this.offsetY = 0;
   }
 
-  setLocation(lat, lng, useSatellite = false) {
-    this.lat = lat;
-    this.lng = lng;
+  setLocation(_lat, _lng, useSatellite = false) {
     this.useSatellite = !!useSatellite;
-    this.offsetPx = 0;
+    this.offsetY = 0;
   }
 
-  latLngToTileFloat(lat, lng, z) {
-    const n = 2 ** z;
-    const x = ((lng + 180) / 360) * n;
-    const rad = (lat * Math.PI) / 180;
-    const y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n;
-    return { x, y };
+  update(dt) {
+    // 기존(62px/s) 대비 1/4 수준인 15px/s 초저속 감속 순회 (천안 상공을 천천히 감상)
+    this.offsetY += 15 * dt;
   }
 
-  getTileUrl(z, x, y, sat) {
-    const n = 2 ** z;
-    const wx = ((x % n) + n) % n;
-    const wy = Math.max(0, Math.min(n - 1, y));
-    if (sat) {
-      return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${wy}/${wx}`;
-    }
-    const sub = ['a', 'b', 'c', 'd'][(wx + wy) % 4];
-    return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${wx}/${wy}.png`;
-  }
-
-  getTileImage(z, x, y, sat) {
-    const key = `${sat ? 'sat' : 'dark'}_${z}_${x}_${y}`;
-    if (this.cache.has(key)) return this.cache.get(key);
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    const entry = { img, loaded: false, failed: false };
-    img.onload = () => { entry.loaded = true; };
-    img.onerror = () => { entry.failed = true; };
-    img.src = this.getTileUrl(z, x, y, sat);
-    this.cache.set(key, entry);
-    if (this.cache.size > 90) {
-      const firstKey = this.cache.keys().next().value;
-      this.cache.delete(firstKey);
-    }
-    return entry;
-  }
-
-  update(dt, speedPx = 58) {
-    this.offsetPx += speedPx * dt;
-  }
-
-  draw(ctx, W, H) {
-    // 1) 베이스 다크 배경
-    ctx.fillStyle = '#060c16';
+  draw(ctx, W, H, lang = 'ko') {
+    ctx.fillStyle = '#050b14';
     ctx.fillRect(0, 0, W, H);
 
-    // 2) 실제 지도 타일 렌더링 (북쪽 방향 스크롤)
-    const tileSize = 256;
-    const center = this.latLngToTileFloat(this.lat, this.lng, this.zoom);
-    const worldCenterX = center.x * tileSize;
-    const worldCenterY = center.y * tileSize - this.offsetPx;
+    if (this.loaded && this.img.naturalWidth > 0) {
+      const scale = W / this.img.naturalWidth;
+      const drawH = Math.max(H, this.img.naturalHeight * scale);
+      const yLoop = this.offsetY % drawH;
 
-    const minTx = Math.floor((worldCenterX - W * 0.5) / tileSize) - 1;
-    const maxTx = Math.floor((worldCenterX + W * 0.5) / tileSize) + 1;
-    const minTy = Math.floor((worldCenterY - H * 0.5) / tileSize) - 1;
-    const maxTy = Math.floor((worldCenterY + H * 0.5) / tileSize) + 1;
+      // 상하 미러 루프로 경계선 없이 천안 안전 구역(야우리↔천호지↔독립기념관) 영구 순환
+      ctx.save();
+      ctx.drawImage(this.img, 0, yLoop - drawH, W, drawH);
+      ctx.drawImage(this.img, 0, yLoop, W, drawH);
+      ctx.restore();
 
-    let anyTileLoaded = false;
-    ctx.save();
-    for (let tx = minTx; tx <= maxTx; tx++) {
-      for (let ty = minTy; ty <= maxTy; ty++) {
-        const entry = this.getTileImage(this.zoom, tx, ty, this.useSatellite);
-        const dx = Math.floor(tx * tileSize - (worldCenterX - W * 0.5));
-        const dy = Math.floor(ty * tileSize - (worldCenterY - H * 0.5));
-        if (entry.loaded) {
-          anyTileLoaded = true;
-          ctx.drawImage(entry.img, dx, dy, tileSize + 1, tileSize + 1);
-        }
-      }
+      // 전술 다크 모드 vs 실사 위성 모드 밝기 조절
+      ctx.fillStyle = this.useSatellite ? 'rgba(5, 11, 20, 0.34)' : 'rgba(4, 10, 20, 0.62)';
+      ctx.fillRect(0, 0, W, H);
     }
-    ctx.restore();
 
-    // 3) 전술 다크 틴트 오버레이 (위성지도 위에서도 3D 기체와 탄막이 또렷하게 보이도록)
-    ctx.fillStyle = this.useSatellite ? 'rgba(4, 10, 20, 0.42)' : 'rgba(4, 10, 20, 0.28)';
-    ctx.fillRect(0, 0, W, H);
-
-    // 4) 은은한 전술 레이더 격자 (타일 미로드 시에도 깔끔한 전술 배경 유지)
-    const gridAlpha = anyTileLoaded ? 0.06 : 0.14;
-    ctx.strokeStyle = `rgba(56, 232, 255, ${gridAlpha})`;
+    // 은은한 전술 레이더 격자 (시야 방해 최소화)
+    ctx.strokeStyle = this.useSatellite ? 'rgba(56, 232, 255, 0.05)' : 'rgba(56, 232, 255, 0.10)';
     ctx.lineWidth = 1;
-    const gyOff = this.offsetPx % 48;
-    for (let x = 0; x < W; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-    for (let y = gyOff; y < H; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    const gyOff = this.offsetY % 52;
+    for (let x = 0; x < W; x += 52) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = gyOff; y < H; y += 52) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // 화면 우하단 구석 출처 표기 (법적 출처 준수)
+    ctx.fillStyle = 'rgba(200, 225, 245, 0.42)';
+    ctx.font = '9px "Malgun Gothic", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      lang === 'ko' ? '출처: 국토교통부 VWorld · 천안 민간 안전구역 순찰' : 'Map: MOLIT VWorld · Cheonan Safe Sector',
+      W - 8, H - 4
+    );
   }
 }

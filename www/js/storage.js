@@ -1,27 +1,33 @@
 // ============================================================================
-// SKY AEGIS — 영구 저장소 (localStorage) · 성장/해금/설정/언어 자동 감지
+// SKY AEGIS v0.3.1 — 영구 저장소 (일일 무료 보급 3회 제한 · 성장 · 설정)
 // ============================================================================
 
-const STORAGE_KEY = 'sky_aegis_save_v03';
+const STORAGE_KEY = 'sky_aegis_save_v031';
 
 function detectDeviceLang() {
   const nav = (navigator.language || 'ko').toLowerCase();
   return nav.startsWith('ko') ? 'ko' : 'en';
 }
 
+export function getTodayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function getDefaultSave() {
   return {
     lang: detectDeviceLang(),
     credits: 1500,
-    hqRegionId: 1,            // 기본 본부: 천안 (어느 도시를 선택하든 내 첫 본부가 1단계 입문!)
-    selectedRegionId: 1,
+    hqRegionId: 1,
+    selectedRegionId: 1,       // 천안 3대 거점 중 기본: 1(천안 야우리)
     selectedShipId: 1,
-    unlockedShips: [1],       // 1호기 기본 해금, 2~5호기 크레딧 해금
+    unlockedShips: [1],
     clearedRegions: [],
     upgrades: { weapon: 1, shield: 1, radar: 1 },
-    satelliteMapOn: false,    // 실사 위성지도 토글 (5호기 해금 또는 위성 해금 시 활성화)
+    satelliteMapOn: false,
     soundOn: true,
-    adFreePurchased: false,
+    dailySupplyDate: getTodayKey(),
+    dailySupplyCount: 0,       // 하루 최대 3회 제한
     highScore: 0
   };
 }
@@ -29,13 +35,20 @@ export function getDefaultSave() {
 export function loadSave() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return getDefaultSave();
+    const def = getDefaultSave();
+    if (!raw) return def;
     const parsed = JSON.parse(raw);
-    return {
-      ...getDefaultSave(),
+    const merged = {
+      ...def,
       ...parsed,
-      upgrades: { ...getDefaultSave().upgrades, ...(parsed.upgrades || {}) }
+      upgrades: { ...def.upgrades, ...(parsed.upgrades || {}) }
     };
+    // 날짜가 바뀌면 일일 보급 횟수 자동 초기화
+    if (merged.dailySupplyDate !== getTodayKey()) {
+      merged.dailySupplyDate = getTodayKey();
+      merged.dailySupplyCount = 0;
+    }
+    return merged;
   } catch {
     return getDefaultSave();
   }
@@ -44,7 +57,5 @@ export function loadSave() {
 export function writeSave(state) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // 저장 공간 부족 시 무시
-  }
+  } catch {}
 }

@@ -19,7 +19,8 @@ export function getDefaultSave() {
     lang: detectDeviceLang(),
     credits: 1500,
     hqRegionId: 1,
-    selectedRegionId: 1,       // 천안 3대 거점 중 기본: 1(천안 야우리)
+    selectedRegionId: 1,       // 천안 8대 거점 순회 시작: 1(야우리)
+    loopCount: 1,              // 8대 거점 1회전 완료 후 상위 난이도 루프 지속!
     selectedShipId: 1,
     unlockedShips: [1],
     clearedRegions: [],

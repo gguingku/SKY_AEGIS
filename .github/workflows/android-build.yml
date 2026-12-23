@@ -65,11 +65,11 @@ jobs:
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -s "$APK" && test -s "$AAB"
           mkdir -p handoff
-          cp "$APK" handoff/SKY_AEGIS_v0.3.1_Preview.apk
-          cp "$AAB" handoff/SKY_AEGIS_v0.3.1_PlayStore.aab
+          cp "$APK" handoff/SKY_AEGIS_v0.4.0_Preview.apk
+          cp "$AAB" handoff/SKY_AEGIS_v0.4.0_PlayStore.aab
           (cd handoff && sha256sum *.apk *.aab > SHA256SUMS.txt)
       - name: Publish Draft Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v0.3.1-${GITHUB_RUN_ID}" handoff/* --target "$GITHUB_SHA" --draft --prerelease --title "SKY AEGIS v0.3.1 (천안 마스터 완성 · 정식 서명 AAB & Preview APK)" --notes "SKY AEGIS v0.3.1 천안 마스터 완성: 긴급 버그 9종 수정, 정식 서명 AAB, 브이월드 천안 안전구역 저속 순회, 5x3=15종 무기 조합, 천안 3단계 보스 체계."
+          gh release create "v0.4.0-${GITHUB_RUN_ID}" handoff/* --target "$GITHUB_SHA" --draft --prerelease --title "SKY AEGIS v0.4.0 (전투 코어·타격감 6종 전면 이식 & 천안 8대 거점 순회)" --notes "SKY AEGIS v0.4.0: Juice 6종 타격감 엔진, 빙결 헬릭스 빔·프랙탈 연쇄 번개·에메랄드 잔상 드론, 원소 교차 폭발 3종(과부하 황금드론 12~18기 포함), 화염 태양광 기둥 오버드라이브, 천안 8대 거점 계단식 순회 & 부위 파괴 거대 모함 포함 3단계 보스, 정식 서명 AAB."

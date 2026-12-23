@@ -16,12 +16,12 @@ const DAILY_SUPPLY_LIMIT = 3;
 
 const I18N = {
   ko: {
-    btnMap: '천안 3대 거점', btnSortie: '출격',
+    btnMap: '천안 8대 거점', btnSortie: '출격',
     statFire: '화력', statSpeed: '기동', statRadar: '레이더',
     actWeapon: '무기 강화', actRadar: '레이더 강화', actSat: '실사 위성',
     btnIap: '💎 파일럿 상점',
-    mapTitle: '충남 천안 3대 마스터 거점',
-    mapSub: '야우리·천호지·독립기념관 안전 구역 순회 (북한·군사보안구역 영구 차단)',
+    mapTitle: '충남 천안 8대 거점 순회 작전',
+    mapSub: '야우리 → 신불당 → 천호지 → 천안역 → 두정동 → 성성호수 → 삼거리 → 독립기념관 순차 돌파 (1회전 후 상위 루프 지속 · 북한/보안구역 영구 차단)',
     btnAutoLocate: '📍 현재 위치 안전 거점 확인 (GPS)',
     btnClose: '닫기', btnPause: '일시정지', btnResume: '전투 재개', btnBack: '격납고 복귀',
     empReady: '⚡ EMP 발동', empCharging: 'EMP',
@@ -42,12 +42,12 @@ const I18N = {
     locSafe: '현재 위치 확인 완료 → 천안 안전 작전 구역과 연결되었습니다.'
   },
   en: {
-    btnMap: 'Cheonan Hubs', btnSortie: 'Sortie',
+    btnMap: 'Cheonan 8 Hubs', btnSortie: 'Sortie',
     statFire: 'FIRE', statSpeed: 'SPEED', statRadar: 'RADAR',
     actWeapon: 'Weapon Up', actRadar: 'Radar Up', actSat: 'Satellite',
     btnIap: '💎 Pilot Shop',
-    mapTitle: 'Cheonan 3 Master Sectors',
-    mapSub: 'Yauri · Cheonhoji · Independence Hall safe patrol (North of MDL & restricted zones blocked)',
+    mapTitle: 'Cheonan 8-Hub Patrol Campaign',
+    mapSub: 'Yauri → Sinbuldang → Cheonhoji → Station → Dujeong → Seongseong → Samgeori → Independence Hall (Endless Loop · MDL Blocked)',
     btnAutoLocate: '📍 Verify Current Safe Location (GPS)',
     btnClose: 'Close', btnPause: 'Paused', btnResume: 'Resume', btnBack: 'Hangar',
     empReady: '⚡ FIRE EMP', empCharging: 'EMP',
@@ -150,8 +150,22 @@ const combat = new CombatEngine(document.getElementById('combat-canvas'), {
     const maxDefeatReward = Math.floor(region.rewardCredits * 0.30);
     lastResultReward = victory ? region.rewardCredits : Math.min(maxDefeatReward, Math.round(score * 0.08));
     save.credits += lastResultReward;
-    if (victory && !save.clearedRegions.includes(region.id)) {
-      save.clearedRegions.push(region.id);
+    if (victory) {
+      if (!save.clearedRegions.includes(region.id)) save.clearedRegions.push(region.id);
+      // ★ 천안 8대 거점 순차 돌파 -> 다음 거점 자동 선택 / 8번 독립기념관 돌파 시 상위 루프(LOOP 2+) 진입!
+      if (region.id < CHEONAN_SECTORS.length) {
+        save.selectedRegionId = region.id + 1;
+      } else {
+        save.loopCount = (save.loopCount || 1) + 1;
+        save.selectedRegionId = 1;
+        save.clearedRegions = [];
+        showToast(
+          save.lang === 'ko'
+            ? `🏆 천안 8대 거점 1회전 완료! LOOP ${save.loopCount} 상위 난이도 순회 개시!`
+            : `🏆 CHEONAN LOOP COMPLETE! ENTERING LOOP ${save.loopCount}!`,
+          true
+        );
+      }
     }
     persist();
     updateHeader();
@@ -206,8 +220,10 @@ function updateHeader() {
   document.getElementById('hud-credits').textContent = `CR ${save.credits.toLocaleString()}`;
   document.getElementById('btn-sfx').textContent = save.soundOn ? '🔊' : '🔇';
   const r = getSelectedRegion();
+  const lp = save.loopCount || 1;
+  const lpTag = lp > 1 ? `LOOP ${lp} · ` : '';
   document.getElementById('active-region-chip').textContent =
-    `📍 [LV.${r.tier}] ${r[save.lang].city} · ${r[save.lang].boss}`;
+    `📍 [${lpTag}LV.${r.tier}] ${r[save.lang].city} · ${r[save.lang].boss}`;
 
   // 일일 무료 보급 남은 횟수 표시 (하루 3회 제한)
   if (save.dailySupplyDate !== getTodayKey()) {
@@ -436,6 +452,7 @@ function launchSortie() {
     region: r,
     upgrades: save.upgrades,
     useSatellite: save.satelliteMapOn,
+    loopCount: save.loopCount || 1,
     lang: save.lang
   });
 }

@@ -1,11 +1,11 @@
 // ============================================================================
-// SKY AEGIS v0.3.1 — 천안 한정 마스터 전투 엔진
-// - 긴급 버그 9종 전수 수정 (P아이템 실제 효과 · 15종 기체×지형 무기 · 적 10번 정상 출현 ·
-//   중앙 배너 제거 · 부활 1회 제한 · 천안 저속 위성 순회 · 60~90초 3단계 보스 결전)
-// - 천안 3단계 보스 체계:
-//   1) 작은 보스 (Sector 2): 고속 비행체 어비스 커맨더 (돌격·유도 미사일·예고선 저격)
-//   2) 중간 보스 (Sector 4): 중장갑 전함 발키리 시타델 (날개 포탑 2기·방어막·부채꼴 탄막)
-//   3) 천안 최종 보스 (Sector 5): 야우리/천호지/독립기념관 상징 구조물 (강력한 에너지 아우라 + 3단계 기믹)
+// SKY AEGIS v0.4.0 — 검증된 전투 코어 · 타격감 6종(Juice) · 지형 공명 · 천안 8대 거점 3단계 보스
+// - Juice 6종: 트라우마² 화면 흔들림 · 쿨타임 히트스톱 · K 폭주 데미지 텍스트 ·
+//   광학 스타버스트 · 육각 충격파 · Web Audio 7종 타격음
+// - 지형 공명: 빙결 헬릭스 빔 · 프랙탈 골든 연쇄 번개 · 에메랄드 잔상 유도 드론 ·
+//   원소 교차 3종(초전도·과부하 황금드론 12~18기·결정 붕괴 장갑파쇄) · 화염 태양광 기둥
+// - 천안 3단계 보스: 작은 보스(어비스 커맨더) -> 중간 보스(부위파괴 거대 모함: 방어막생성기->포탑->원자로코어)
+//   -> 애프터버너 워프 -> 최종 랜드마크 보스(고유 3패턴 + 50% 이하 2페이즈 폭주 궤도레이저·재생방어막)
 // ============================================================================
 
 import { ENEMIES, MINI_BOSS_SPEC, MID_BOSS_SPEC, COMMON_BOSSES } from './data.js';
@@ -78,7 +78,7 @@ export class CombatEngine {
       this.lastPtrX = x;
       this.lastPtrY = y;
       const p = this.state.player;
-      const sens = 1.15 * (this.state.fighter.speedMult || 1.0);
+      const sens = 1.16 * (this.state.fighter.speedMult || 1.0);
       p.tx = Math.max(26, Math.min(this.viewW - 26, p.tx + dx * sens));
       p.ty = Math.max(88, Math.min(this.viewH - 58, p.ty + dy * sens));
     };
@@ -107,7 +107,7 @@ export class CombatEngine {
     this.state.revivedThisRun = true;
     const p = this.state.player;
     p.hp = p.maxHp;
-    p.invuln = 2.5;
+    p.invuln = 2.6;
     this.state.eBullets = [];
     this.state.beams = [];
     this.state.phase = this.state.boss ? 'boss' : 'sector';
@@ -118,27 +118,30 @@ export class CombatEngine {
     return true;
   }
 
-  start({ fighter, region, upgrades, useSatellite, lang = 'ko' }) {
+  start({ fighter, region, upgrades, useSatellite, loopCount = 1, lang = 'ko' }) {
     this.resizeHiDPI();
     this.paused = false;
     this.dragging = false;
     this.mapBg.setLocation(region.lat, region.lng, useSatellite);
-    this.resonance.reset(['electric', 'water', 'forest']);
-    this.resonance.spawnZone(this.viewW, this.viewH * 0.34);
-    this.resonance.spawnZone(this.viewW, this.viewH * 0.72);
+    this.resonance.reset(region.terrains || ['electric', 'water', 'forest']);
+    this.resonance.spawnZone(this.viewW, this.viewH * 0.30);
+    this.resonance.spawnZone(this.viewW, this.viewH * 0.68);
 
     const maxHp = Math.round(fighter.hp + (upgrades.shield - 1) * 24);
-    const targetKills = region.enemyTarget || 160;
+    const loopMult = 1 + (Math.max(1, loopCount) - 1) * 0.45;
+    const targetKills = Math.round((region.enemyTarget || 180) * (1 + (Math.max(1, loopCount) - 1) * 0.15));
 
     this.state = {
       lang,
       fighter,
       region,
       upgrades,
+      loopCount: Math.max(1, loopCount),
+      loopMult,
       phase: 'sector',
       miniBossDone: false,
       midBossDone: false,
-      revivedThisRun: false,     // ★ 판당 부활 1회 제한
+      revivedThisRun: false,
       sector: 1,
       targetKills,
       kills: 0,
@@ -148,24 +151,36 @@ export class CombatEngine {
       spawnTimer: 0,
       empFlash: 0,
       jamTimer: 0,
+      warpTimer: 0,          // ★ 최종 보스 애프터버너 워프 연출
+      // ★ Juice 6종 상태
+      trauma: 0,             // 트라우마² 화면 흔들림
+      hitstop: 0,            // 히트스톱 경직
+      hitstopCd: 0,          // 연속 렉 방지 쿨타임
+      solarBoltCd: 0,        // 태양광 오버드라이브 골든 연쇄 번개 주기
       player: {
         x: this.viewW * 0.5, y: this.viewH * 0.78,
         tx: this.viewW * 0.5, ty: this.viewH * 0.78,
         dx: 0,
         hp: maxHp, maxHp,
-        power: 1,                // ★ P 아이템으로 1 -> 4단계 실시간 강화!
+        power: 1,            // [P] 파워업: 1(3발) -> 2(5발) -> 3+(7발)
         fireCd: 0,
         specialCd: 0,
         invuln: 0,
-        empCharge: 100
+        empCharge: 100,
+        hitFlash: 0
       },
       bullets: [],
+      drones: [],            // 에메랄드 유도 드론 & 과부하 황금 드론 (잔상 포함)
+      helixBeams: [],        // 🌊 수변 빙결 헬릭스 관통 빔
       eBullets: [],
       beams: [],
-      arcs: [],
+      arcs: [],              // ⚡ 프랙탈 골든-오렌지 연쇄 번개
       enemies: [],
       pickups: [],
       particles: [],
+      starbursts: [],        // ★ 광학 스타버스트
+      hexWaves: [],          // ★ 육각 충격파 링
+      dmgTexts: [],          // ★ K 단위 팝인 폭주 데미지 텍스트
       boss: null
     };
 
@@ -182,8 +197,106 @@ export class CombatEngine {
   }
 
   notifyTop(text, isAlert = false) {
-    // ★ 화면 중앙을 가리는 배너 대신 최상단 얇은 상태 알림 띠로 전달 (시야 방해 0%)
     this.cb.onAlert && this.cb.onAlert(text, isAlert);
+  }
+
+  // ★ Juice 도우미 함수들
+  addTrauma(amount) {
+    if (!this.state) return;
+    this.state.trauma = Math.min(1.0, this.state.trauma + amount);
+  }
+
+  triggerHitstop(dur = 0.045) {
+    if (!this.state || this.state.hitstopCd > 0) return;
+    this.state.hitstop = Math.max(this.state.hitstop, dur);
+    this.state.hitstopCd = 0.42; // 쿨타임으로 연속 렉 방지
+  }
+
+  spawnStarburst(x, y, color = '#ffe896', size = 28) {
+    this.state.starbursts.push({ x, y, color, size, life: 1.0, rot: Math.random() * Math.PI });
+  }
+
+  spawnHexWave(x, y, color = '#38e8ff', maxR = 68) {
+    this.state.hexWaves.push({ x, y, color, r: 10, maxR, life: 1.0 });
+  }
+
+  spawnDamageText(x, y, rawDmg, isCrit = false, customLabel = null) {
+    const s = this.state;
+    if (s.dmgTexts.length > 36) s.dmgTexts.shift();
+    // 타격감 스케일링 (표시용 데미지 K 단위 연출 포함)
+    const displayVal = Math.round(rawDmg * (isCrit ? 120 : 18));
+    let text = customLabel;
+    if (!text) {
+      if (displayVal >= 1000) text = `${(displayVal / 1000).toFixed(1)}K${isCrit ? '!' : ''}`;
+      else text = `${displayVal}`;
+    }
+    s.dmgTexts.push({
+      x: x + (Math.random() - 0.5) * 20,
+      y: y - 8,
+      vy: isCrit ? -68 : -44,
+      text,
+      isCrit,
+      col: isCrit ? '#ffe45e' : '#ffffff',
+      stroke: isCrit ? '#d91e2a' : '#081320',
+      life: 1.0,
+      age: 0
+    });
+  }
+
+  spawnBurst(x, y, color, count = 10) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = Math.random() * 4.2 + 1.0;
+      this.state.particles.push({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        r: Math.random() * 2.8 + 1.4, color, life: 1.0
+      });
+    }
+  }
+
+  // ★ 재귀적 가지치기 골든-오렌지 프랙탈 번개 생성
+  addFractalArc(x1, y1, x2, y2, col = '#ffbe3b', width = 2.4, depth = 1) {
+    const s = this.state;
+    const pts = [{ x: x1, y: y1 }];
+    const steps = 5;
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const jitter = (Math.random() - 0.5) * Math.min(34, len * 0.24);
+      const px = x1 + dx * t + nx * jitter;
+      const py = y1 + dy * t + ny * jitter;
+      pts.push({ x: px, y: py });
+      // 재귀 가지치기 서브 브랜치
+      if (depth > 0 && Math.random() < 0.55) {
+        const ba = Math.atan2(dy, dx) + (Math.random() < 0.5 ? 0.55 : -0.55);
+        const bl = len * (0.28 + Math.random() * 0.22);
+        this.addFractalArc(px, py, px + Math.cos(ba) * bl, py + Math.sin(ba) * bl, '#ff8c24', width * 0.55, depth - 1);
+      }
+    }
+    pts.push({ x: x2, y: y2 });
+    s.arcs.push({ pts, col, width, life: 0.22 });
+  }
+
+  // ★ 에메랄드 유도 드론 / 과부하 황금 드론 스폰 (꼬리 잔상 포함)
+  spawnDrones(x, y, count, dmg, isGolden = false) {
+    const s = this.state;
+    for (let i = 0; i < count; i++) {
+      const ang = -Math.PI / 2 + (i - (count - 1) / 2) * (isGolden ? 0.22 : 0.34);
+      const spd = isGolden ? 340 : 280;
+      s.drones.push({
+        x, y,
+        vx: Math.cos(ang) * spd + (Math.random() - 0.5) * 80,
+        vy: Math.sin(ang) * spd,
+        dmg,
+        col: isGolden ? '#ffd84d' : '#45f59b',
+        glow: isGolden ? '#ff8e1c' : '#18c978',
+        life: 3.2,
+        trail: []
+      });
+    }
   }
 
   triggerEmp() {
@@ -193,24 +306,32 @@ export class CombatEngine {
     p.empCharge = 0;
     this.state.empFlash = 1.0;
     this.state.eBullets = [];
+    this.addTrauma(0.65);
+    this.triggerHitstop(0.055);
+    this.spawnHexWave(p.x, p.y, '#38e8ff', 220);
+    this.spawnStarburst(p.x, p.y, '#78f4ff', 68);
     sfx.reaction();
     for (const e of this.state.enemies) {
-      e.hp -= 120;
-      this.spawnBurst(e.x, e.y, '#38e8ff', 8);
+      this.hitEnemy(e, 145, true, '#38e8ff');
     }
-    if (this.state.boss) this.damageBoss(260, true);
+    if (this.state.boss) this.damageBoss(290, true, true);
     return true;
   }
 
   getHudSnapshot() {
     const s = this.state;
     const res = this.resonance;
+    const b = s.boss;
+    let partsAlive = 0;
+    if (b && b.parts) partsAlive = b.parts.filter(pt => pt.hp > 0).length;
+    else if (b && b.pillars) partsAlive = b.pillars.filter(pl => pl.hp > 0).length;
     return {
       hp: Math.max(0, Math.round(s.player.hp)),
       maxHp: s.player.maxHp,
       power: s.player.power,
       score: s.score,
       emp: Math.floor(s.player.empCharge),
+      solarPct: Math.round(res.solarGauge),
       sector: s.sector,
       kills: s.kills,
       targetKills: s.targetKills,
@@ -220,131 +341,174 @@ export class CombatEngine {
         electric: { pct: Math.round(res.mastery.electric), mk: res.getMkLevel('electric') },
         forest:   { pct: Math.round(res.mastery.forest),   mk: res.getMkLevel('forest') }
       },
-      boss: s.boss ? {
-        name: s.boss.name,
-        hpPct: Math.max(0, s.boss.hp / s.boss.maxHp),
-        shieldPct: s.boss.maxShield > 0 ? Math.max(0, s.boss.shield / s.boss.maxShield) : 0,
-        phase: s.boss.phase,
-        pillarsAlive: s.boss.pillars.filter(pl => pl.hp > 0).length
+      boss: b ? {
+        name: b.name,
+        hpPct: Math.max(0, b.hp / b.maxHp),
+        shieldPct: b.maxShield > 0 ? Math.max(0, b.shield / b.maxShield) : 0,
+        phase: b.phase,
+        pillarsAlive: partsAlive
       } : null
     };
   }
 
-  spawnBurst(x, y, color, count = 10) {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = Math.random() * 3.8 + 0.9;
-      this.state.particles.push({
-        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-        r: Math.random() * 2.8 + 1.4, color, life: 1.0
-      });
+  hitEnemy(e, dmg, isCrit = false, fxCol = '#ffe082') {
+    const shredMult = e.armorShred > 0 ? 1.45 : 1.0;
+    const finalDmg = dmg * shredMult;
+    e.hp -= finalDmg;
+    e.hitFlash = 0.07;
+    if (isCrit || Math.random() < 0.22) {
+      this.spawnDamageText(e.x, e.y, finalDmg, isCrit);
+    }
+    if (isCrit) {
+      this.spawnStarburst(e.x, e.y, fxCol, 22);
+      sfx.hit(true);
     }
   }
 
   spawnEnemyWave() {
     const s = this.state;
     const W = this.viewW;
-    const tierScale = 1 + (s.region.tier - 1) * 0.14;
-    // ★ 적기 10번 '어비스 커맨더'(인덱스 9) 정상 등장 수정!
-    // S1: 0~3, S2: 0~5, S3: 0~7, S4~5: 0~9 (10종 전원 출현!)
-    const maxIdx = s.sector >= 4 ? 9 : Math.min(9, 1 + s.sector * 2);
-    const count = s.sector >= 3 ? 3 : 2;
+    const tierScale = (1 + (s.region.tier - 1) * 0.16) * s.loopMult;
+    // ★ 1번~10번(어비스 커맨더) 전 기종 빠짐없이 등장!
+    const maxIdx = s.sector >= 4 ? 9 : Math.min(9, 2 + s.sector * 2);
+    const count = Math.min(5, (s.sector >= 3 ? 3 : 2) + (s.region.tier >= 5 ? 1 : 0));
     for (let k = 0; k < count; k++) {
-      const idx = (k === 0 && Math.random() < 0.08) ? 8 : Math.floor(Math.random() * (maxIdx + 1));
+      let idx = Math.floor(Math.random() * (maxIdx + 1));
+      if (k === 0 && Math.random() < 0.08) idx = 8; // 9번 황금 보급선
+      if (s.sector >= 4 && k === count - 1 && Math.random() < 0.22) idx = 9; // 10번 어비스 커맨더 보장!
       const spec = ENEMIES[idx];
       s.enemies.push({
         spec,
-        x: Math.max(36, Math.min(W - 36, 48 + Math.random() * (W - 96))),
-        y: -spec.size * 0.6 - k * 36,
+        x: Math.max(36, Math.min(W - 36, 44 + Math.random() * (W - 88))),
+        y: -spec.size * 0.6 - k * 38,
         hp: Math.round(spec.hp * tierScale),
         maxHp: Math.round(spec.hp * tierScale),
         slowTimer: 0,
+        armorShred: 0,
+        hitFlash: 0,
         age: Math.random() * 5,
-        fireCd: 420 + Math.random() * spec.fireInt
+        fireCd: 460 + Math.random() * spec.fireInt
       });
     }
   }
 
-  // ★ 천안 3단계 보스 체계: mini(고속 비행체) -> mid(중장갑 비행체) -> final(천안 상징 구조물 + 아우라)
+  // ★ 천안 3단계 보스 체계:
+  // 1) mini: 정예 고속 비행체 (어비스 커맨더)
+  // 2) mid: 부위 파괴 거대 적 모함 (좌·우 파란 방어막 생성기 -> 회전 포탑 2기 -> 중앙 오렌지 원자로 코어)
+  // 3) final: 애프터버너 워프 -> 천안 랜드마크 최종 보스 (고유 3패턴 + 50% 이하 2페이즈 폭주 궤도 레이저·재생 방어막)
   spawnBoss(kind) {
     const s = this.state;
     const W = this.viewW;
+    const scale = (1 + (s.region.tier - 1) * 0.14) * s.loopMult;
     sfx.warning();
 
     if (kind === 'mini') {
       const sp = MINI_BOSS_SPEC;
+      const hp = Math.round(sp.hp * scale);
       s.boss = {
         kind: 'mini',
         name: s.lang === 'ko' ? sp.ko : sp.en,
         sprite: sp.sprite, pillarSprite: null,
         x: W * 0.5, y: -90, targetY: 138,
         size: Math.min(W * 0.30, sp.size),
-        hp: sp.hp, maxHp: sp.hp,
+        hp, maxHp: hp,
         shield: 0, maxShield: 0, phase: 1,
-        color: sp.color, auraColor: 'rgba(255, 59, 92, 0.35)',
-        age: 0, fireCd: 780, laserCd: 3.4,
-        pillars: []
+        color: sp.color, auraColor: 'rgba(255, 59, 92, 0.38)',
+        age: 0, fireCd: 760, laserCd: 3.3, patternIdx: 0, hitFlash: 0, armorShred: 0,
+        pillars: [], parts: null
       };
-      this.notifyTop(s.lang === 'ko' ? `⚠️ 소형 보스 출현 — ${sp.ko}` : `⚠️ ELITE INTERCEPTOR — ${sp.en}`, true);
+      this.notifyTop(s.lang === 'ko' ? `⚠️ 작은 보스 출현 — ${sp.ko}` : `⚠️ ELITE INTERCEPTOR — ${sp.en}`, true);
     } else if (kind === 'mid') {
       const sp = MID_BOSS_SPEC;
+      const hp = Math.round(sp.hp * scale);
+      const genHp = Math.round(420 * scale);
+      const turHp = Math.round(480 * scale);
+      const coreHp = Math.round(620 * scale);
       s.boss = {
         kind: 'mid',
         name: s.lang === 'ko' ? sp.ko : sp.en,
         sprite: sp.sprite, pillarSprite: sp.pillarSprite,
-        x: W * 0.5, y: -115, targetY: 146,
-        size: Math.min(W * 0.42, sp.size),
-        hp: sp.hp, maxHp: sp.hp,
-        shield: 420, maxShield: 420, phase: 1,
-        color: sp.color, auraColor: 'rgba(255, 155, 48, 0.42)',
-        age: 0, fireCd: 920, laserCd: 4.5,
-        // 날개 포탑 2기 (파괴 가능!)
-        pillars: [
-          { wingOffX: -64, wingOffY: 16, hp: 320, maxHp: 320, isWingTurret: true },
-          { wingOffX:  64, wingOffY: 16, hp: 320, maxHp: 320, isWingTurret: true }
+        x: W * 0.5, y: -125, targetY: 152,
+        size: Math.min(W * 0.48, sp.size),
+        hp, maxHp: hp,
+        shield: Math.round(700 * scale), maxShield: Math.round(700 * scale),
+        phase: 1,
+        color: sp.color, auraColor: 'rgba(255, 155, 48, 0.46)',
+        age: 0, fireCd: 880, laserCd: 4.5, patternIdx: 0, hitFlash: 0, armorShred: 0,
+        pillars: [],
+        // ★ 거대 적 모함 순차 부위 파괴 시스템 (1단계 방어막 생성기 -> 2단계 회전 포탑 -> 3단계 원자로 코어)
+        parts: [
+          { id: 'shield_L', stage: 1, label: '방어막 생성기(좌)', ox: -68, oy: -6, r: 22, hp: genHp, maxHp: genHp, col: '#38c8ff', hitFlash: 0 },
+          { id: 'shield_R', stage: 1, label: '방어막 생성기(우)', ox:  68, oy: -6, r: 22, hp: genHp, maxHp: genHp, col: '#38c8ff', hitFlash: 0 },
+          { id: 'turret_L', stage: 2, label: '회전 포탑(좌)',     ox: -44, oy: 28, r: 20, hp: turHp, maxHp: turHp, col: '#ffd24c', hitFlash: 0 },
+          { id: 'turret_R', stage: 2, label: '회전 포탑(우)',     ox:  44, oy: 28, r: 20, hp: turHp, maxHp: turHp, col: '#ffd24c', hitFlash: 0 },
+          { id: 'core_C',   stage: 3, label: '중앙 원자로 코어',  ox:   0, oy: 12, r: 26, hp: coreHp, maxHp: coreHp, col: '#ff6a1c', hitFlash: 0 }
         ]
       };
-      this.notifyTop(s.lang === 'ko' ? `⚠️ 중간 보스 출현 — ${sp.ko}` : `⚠️ DREADNOUGHT — ${sp.en}`, true);
+      this.notifyTop(s.lang === 'ko' ? `⚠️ 거대 모함 출현 — 파란 방어막 생성기부터 파괴하세요!` : `⚠️ MOTHERSHIP — DESTROY BLUE SHIELD GENERATORS FIRST!`, true);
     } else {
       const r = s.region;
-      const hp = r.bossHp; // 5600 ~ 7400 (최대 강화 5호기 기준 60~90초 결전!)
-      const pHp = Math.round(520 + r.tier * 90);
+      const hp = Math.round(r.bossHp * s.loopMult);
+      const pHp = Math.round((560 + r.tier * 85) * s.loopMult);
+      s.warpTimer = 1.6; // ★ 애프터버너 워프로 랜드마크 도착 연출!
+      sfx.warp();
       s.boss = {
         kind: 'final',
         name: s.lang === 'ko' ? `${r.ko.city} · ${r.ko.boss}` : `${r.en.city} · ${r.en.boss}`,
         sprite: r.bossSprite, pillarSprite: COMMON_BOSSES[0].pillarSprite,
-        x: W * 0.5, y: -135, targetY: 152,
-        size: Math.min(W * 0.46, 182),
+        x: W * 0.5, y: -160, targetY: 152,
+        size: Math.min(W * 0.46, 186),
         hp, maxHp: hp,
         shield: 0, maxShield: Math.round(hp * 0.28),
         phase: 1,
         color: r.bossColor, auraColor: r.auraColor,
-        age: 0, fireCd: 880, laserCd: 3.4,
+        age: 0, fireCd: 950, laserCd: 3.4, patternIdx: 0, patternTimer: 4.5, hitFlash: 0, armorShred: 0,
         pillars: [
-          { angleOff: 0, hp: pHp, maxHp: pHp },
-          { angleOff: (Math.PI * 2) / 3, hp: pHp, maxHp: pHp },
-          { angleOff: (Math.PI * 4) / 3, hp: pHp, maxHp: pHp }
-        ]
+          { angleOff: 0, hp: pHp, maxHp: pHp, hitFlash: 0 },
+          { angleOff: (Math.PI * 2) / 3, hp: pHp, maxHp: pHp, hitFlash: 0 },
+          { angleOff: (Math.PI * 4) / 3, hp: pHp, maxHp: pHp, hitFlash: 0 }
+        ],
+        parts: null
       };
-      this.notifyTop(s.lang === 'ko' ? `🔥 천안 최종 보스 — ${r.ko.boss} 강림!` : `🔥 REGIONAL BOSS — ${r.en.boss}!`, true);
+      this.notifyTop(s.lang === 'ko' ? `🚀 애프터버너 워프! ${r.ko.city} 최종 보스 ${r.ko.boss} 강림!` : `🚀 AFTERBURNER WARP! ${r.en.boss} ARRIVES!`, true);
     }
   }
 
-  damageBoss(dmg, ignorePillars = false) {
+  getActiveMothershipStage(b) {
+    if (!b || !b.parts) return 0;
+    if (b.parts.some(pt => pt.stage === 1 && pt.hp > 0)) return 1;
+    if (b.parts.some(pt => pt.stage === 2 && pt.hp > 0)) return 2;
+    if (b.parts.some(pt => pt.stage === 3 && pt.hp > 0)) return 3;
+    return 4; // 모든 부위 파괴 -> 본체 완전 노출!
+  }
+
+  damageBoss(dmg, ignoreDefense = false, isCrit = false) {
     const b = this.state.boss;
     if (!b) return;
-    const alivePillars = b.pillars.filter(pl => pl.hp > 0).length;
-    const mult = (!ignorePillars && alivePillars > 0) ? 0.22 : 1.0;
-    let finalDmg = dmg * mult;
+    let armorMult = 1.0;
+    if (!ignoreDefense) {
+      if (b.parts) {
+        const st = this.getActiveMothershipStage(b);
+        armorMult = st === 1 ? 0.15 : (st === 2 ? 0.35 : (st === 3 ? 0.60 : 1.25));
+      } else if (b.pillars && b.pillars.some(pl => pl.hp > 0)) {
+        armorMult = 0.25;
+      }
+    }
+    if (b.armorShred > 0) armorMult *= 1.35;
+    let finalDmg = dmg * armorMult;
     if (b.shield > 0) {
       const abs = Math.min(b.shield, finalDmg);
       b.shield -= abs;
       finalDmg -= abs;
     }
     b.hp -= finalDmg;
+    b.hitFlash = 0.06;
+    if (isCrit || Math.random() < 0.20) {
+      this.spawnDamageText(b.x + (Math.random() - 0.5) * 40, b.y, finalDmg, isCrit);
+    }
   }
 
-  // ★ 기체(5종 발사 형태) × 지형(3종 속성) = 15가지 조합 + P 아이템 실제 효과 + 상시 메인 발칸!
+  // ★ 상시 메인 발칸([P] 3발->5발->7발) + 지형 공명 특수무기 3종 + 기체 5종 발사형태 차별화!
   firePlayerWeapon() {
     const s = this.state;
     const p = s.player;
@@ -352,50 +516,51 @@ export class CombatEngine {
     const el = this.resonance.activeElement;
     const mk = this.resonance.getMkLevel(el);
     const meta = TERRAIN_META[el];
-    // ★ P 아이템(power 1~4)이 화력(+18%/단계)과 탄수에 직접 반영!
-    const pwrMult = 1 + (p.power - 1) * 0.18;
-    const dmg = f.damage * (1 + (s.upgrades.weapon - 1) * 0.14) * (1 + (mk - 1) * 0.18) * pwrMult;
+    const pwrMult = 1 + (p.power - 1) * 0.20;
+    const dmg = f.damage * (1 + (s.upgrades.weapon - 1) * 0.15) * (1 + (mk - 1) * 0.20) * pwrMult;
     sfx.shot(el);
 
     const isCryo = el === 'water';
-    const chainCnt = el === 'electric' ? (1 + mk) : 0;
+    const chainCnt = el === 'electric' ? (2 + mk) : 0;
     const bioHoming = el === 'forest';
     const col = meta.color;
 
-    // 1) 상시 메인 발칸 화력 유지 (시원한 트윈/트리플 플라즈마 기본탄)
-    const vulcanX = p.power >= 3 ? [-16, 0, 16] : [-10, 10];
-    for (const ox of vulcanX) {
+    // 1) 상시 메인 발칸: [P] 레벨에 따라 3발 -> 5발 -> 7발 시원한 플라즈마 발칸!
+    const vulcanLanes =
+      p.power >= 3 ? [-24, -16, -8, 0, 8, 16, 24]
+      : (p.power === 2 ? [-18, -9, 0, 9, 18] : [-11, 0, 11]);
+    for (const ox of vulcanLanes) {
       s.bullets.push({
-        x: p.x + ox, y: p.y - 24, vx: 0, vy: -740,
-        dmg: dmg * 0.48, col: f.bulletColor,
-        pierce: 0, cryo: isCryo, chain: 0, homing: false, w: 3.5, h: 14
+        x: p.x + ox, y: p.y - 24, vx: ox * 1.4, vy: -760,
+        dmg: dmg * 0.42, col: f.bulletColor,
+        pierce: 0, cryo: isCryo, chain: 0, homing: false, w: 3.4, h: 14
       });
     }
 
-    // 2) 기체 고유 발사 형태(5종) × 지형 원소 속성(3종) = 15가지 고유 무기!
+    // 2) 기체(5종 발사 형태) × 지형(3종 속성) = 15가지 고유 무기 차별화
     if (f.fireStyle === 'straight') {
-      const lanes = p.power >= 4 ? [-18, -6, 6, 18] : (p.power >= 2 ? [-10, 10] : [0]);
+      const lanes = p.power >= 3 ? [-14, 14] : [0];
       for (const ox of lanes) {
         s.bullets.push({
-          x: p.x + ox, y: p.y - 28, vx: 0, vy: -780,
-          dmg: dmg * 0.85, col, pierce: isCryo ? 2 : 0, cryo: isCryo, chain: chainCnt, homing: bioHoming, w: 5, h: 20
+          x: p.x + ox, y: p.y - 28, vx: 0, vy: -810,
+          dmg: dmg * 0.90, col, pierce: isCryo ? 2 : 0, cryo: isCryo, chain: chainCnt, homing: bioHoming, w: 5.2, h: 20
         });
       }
     } else if (f.fireStyle === 'pierce') {
-      const lanes = p.power >= 3 ? [-12, 12] : [0];
+      const lanes = p.power >= 2 ? [-12, 12] : [0];
       for (const ox of lanes) {
         s.bullets.push({
-          x: p.x + ox, y: p.y - 30, vx: 0, vy: -860,
-          dmg: dmg * 1.15, col, pierce: 3 + mk, cryo: isCryo, chain: chainCnt, homing: false, w: 6, h: 26
+          x: p.x + ox, y: p.y - 30, vx: 0, vy: -900,
+          dmg: dmg * 1.20, col, pierce: 3 + mk, cryo: isCryo, chain: chainCnt, homing: false, w: 6.2, h: 28
         });
       }
     } else if (f.fireStyle === 'spread') {
-      const count = 2 + p.power; // 3~6발 부채꼴 확산!
+      const count = 3 + p.power;
       for (let i = 0; i < count; i++) {
         const a = -Math.PI / 2 + (i - (count - 1) / 2) * 0.14;
         s.bullets.push({
-          x: p.x, y: p.y - 24, vx: Math.cos(a) * 700, vy: Math.sin(a) * 700,
-          dmg: dmg * 0.65, col, pierce: isCryo ? 1 : 0, cryo: isCryo, chain: chainCnt, homing: bioHoming, w: 4.5, h: 15
+          x: p.x, y: p.y - 24, vx: Math.cos(a) * 720, vy: Math.sin(a) * 720,
+          dmg: dmg * 0.66, col, pierce: isCryo ? 1 : 0, cryo: isCryo, chain: chainCnt, homing: bioHoming, w: 4.5, h: 16
         });
       }
     } else if (f.fireStyle === 'homing') {
@@ -403,29 +568,71 @@ export class CombatEngine {
       for (let i = 0; i < count; i++) {
         const ox = (i - (count - 1) / 2) * 18;
         s.bullets.push({
-          x: p.x + ox, y: p.y - 22, vx: ox * 5, vy: -560,
-          dmg: dmg * 0.82, col, pierce: 0, cryo: isCryo, chain: chainCnt, homing: true, w: 6, h: 14
+          x: p.x + ox, y: p.y - 22, vx: ox * 5, vy: -580,
+          dmg: dmg * 0.85, col, pierce: 0, cryo: isCryo, chain: chainCnt, homing: true, w: 6, h: 15
         });
       }
     } else if (f.fireStyle === 'orbital') {
-      // 5호기 솔라 아이기스: 중앙 초고속 궤도 빔 탄 + 측면 유도탄
       s.bullets.push({
-        x: p.x, y: p.y - 34, vx: 0, vy: -920,
-        dmg: dmg * 1.25, col, pierce: 4, cryo: isCryo, chain: chainCnt, homing: false, w: 8, h: 30
+        x: p.x, y: p.y - 34, vx: 0, vy: -950,
+        dmg: dmg * 1.30, col, pierce: 4, cryo: isCryo, chain: chainCnt, homing: false, w: 8.5, h: 32
       });
-      if (p.power >= 2) {
-        s.bullets.push({ x: p.x - 20, y: p.y - 18, vx: -80, vy: -580, dmg: dmg * 0.65, col, pierce: 0, cryo: isCryo, chain: 0, homing: true, w: 5, h: 14 });
-        s.bullets.push({ x: p.x + 20, y: p.y - 18, vx:  80, vy: -580, dmg: dmg * 0.65, col, pierce: 0, cryo: isCryo, chain: 0, homing: true, w: 5, h: 14 });
-      }
     }
   }
 
-  triggerChainLightning(x, y, dmg, jumps) {
+  // ★ 지형별 시그니처 특수 공격 (빙결 헬릭스 빔 / 프랙탈 번개 / 에메랄드 유도 드론)
+  fireTerrainSignature() {
+    const s = this.state;
+    const p = s.player;
+    const el = this.resonance.activeElement;
+    const mk = this.resonance.getMkLevel(el);
+    const dmg = s.fighter.damage * (1 + (s.upgrades.weapon - 1) * 0.15) * (1.2 + mk * 0.45);
+
+    if (el === 'water') {
+      // 🌊 다중 락온 빙결 헬릭스(나선형) 관통 빔
+      const targets = [];
+      for (const e of s.enemies) if (e.y > 0 && e.y < p.y) targets.push(e);
+      if (s.boss) targets.push(s.boss);
+      targets.sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
+      const lockCnt = Math.min(targets.length, 1 + mk);
+      for (let i = 0; i < lockCnt; i++) {
+        const t = targets[i];
+        s.helixBeams.push({ x1: p.x, y1: p.y - 20, x2: t.x, y2: t.y, life: 0.24, col: '#52f0ff' });
+        if (t === s.boss) this.damageBoss(dmg * 1.35, false, mk >= 2);
+        else {
+          t.slowTimer = 3.0;
+          this.hitEnemy(t, dmg * 1.45, mk >= 2, '#52f0ff');
+        }
+      }
+    } else if (el === 'electric') {
+      // ⚡ 골든-오렌지 프랙탈 연쇄 번개 거미줄 타격
+      let startTarget = null, bestD = 360;
+      for (const e of s.enemies) {
+        const d = Math.hypot(e.x - p.x, e.y - p.y);
+        if (d < bestD) { bestD = d; startTarget = e; }
+      }
+      if (!startTarget && s.boss) startTarget = s.boss;
+      if (startTarget) {
+        sfx.chainLightning();
+        this.addFractalArc(p.x, p.y - 22, startTarget.x, startTarget.y, '#ffd24c', 2.8, 1);
+        this.spawnStarburst(startTarget.x, startTarget.y, '#ffbe3b', 22);
+        if (startTarget === s.boss) this.damageBoss(dmg * 1.3, false, true);
+        else {
+          this.hitEnemy(startTarget, dmg * 1.3, true, '#ffbe3b');
+          this.triggerFractalChain(startTarget.x, startTarget.y, dmg * 0.9, 2 + mk * 2, new Set([startTarget]));
+        }
+      }
+    } else if (el === 'forest') {
+      // 🌿 꼬리 잔상 에메랄드 유도 드론 발사
+      this.spawnDrones(p.x, p.y - 18, 1 + mk, dmg * 0.95, false);
+    }
+  }
+
+  triggerFractalChain(x, y, dmg, jumps, hitSet = new Set()) {
     const s = this.state;
     let cx = x, cy = y;
-    const hitSet = new Set();
     for (let j = 0; j < jumps; j++) {
-      let best = null, bestD = 145;
+      let best = null, bestD = 185;
       for (const e of s.enemies) {
         if (hitSet.has(e) || e.hp <= 0) continue;
         const d = Math.hypot(e.x - cx, e.y - cy);
@@ -433,8 +640,9 @@ export class CombatEngine {
       }
       if (!best) break;
       hitSet.add(best);
-      best.hp -= dmg * 0.55;
-      s.arcs.push({ x1: cx, y1: cy, x2: best.x, y2: best.y, life: 0.16, col: '#ffe16b' });
+      this.hitEnemy(best, dmg * 0.72, j === 0, '#ffbe3b');
+      this.addFractalArc(cx, cy, best.x, best.y, '#ffb838', 2.2, 1);
+      this.spawnStarburst(best.x, best.y, '#ffd86b', 16);
       cx = best.x; cy = best.y;
     }
   }
@@ -442,9 +650,14 @@ export class CombatEngine {
   loop(ts) {
     if (!this.running || !this.state) return;
     if (!this.paused) {
-      const dt = Math.min(0.05, (ts - this.state.lastTs) / 1000);
+      const rawDt = Math.min(0.05, (ts - this.state.lastTs) / 1000);
       this.state.lastTs = ts;
-      this.update(dt);
+      if (this.state.hitstopCd > 0) this.state.hitstopCd = Math.max(0, this.state.hitstopCd - rawDt);
+      if (this.state.hitstop > 0) {
+        this.state.hitstop = Math.max(0, this.state.hitstop - rawDt);
+      } else {
+        this.update(rawDt);
+      }
     }
     this.draw();
     this.rafId = requestAnimationFrame(t => this.loop(t));
@@ -457,10 +670,14 @@ export class CombatEngine {
     const p = s.player;
     s.time += dt;
 
-    this.mapBg.update(dt);
+    // 애프터버너 워프 시 지도 일시 고속 가속
+    this.mapBg.update(s.warpTimer > 0 ? dt * 9.5 : dt);
+    if (s.warpTimer > 0) s.warpTimer = Math.max(0, s.warpTimer - dt);
+    if (s.trauma > 0) s.trauma = Math.max(0, s.trauma - dt * 1.65);
     if (s.empFlash > 0) s.empFlash = Math.max(0, s.empFlash - dt * 2.2);
     if (s.jamTimer > 0) s.jamTimer = Math.max(0, s.jamTimer - dt);
     if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
+    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
 
     const moveRate = (s.jamTimer > 0 ? 7.5 : 15.5) * (s.fighter.speedMult || 1.0);
     const dx = p.tx - p.x;
@@ -468,79 +685,165 @@ export class CombatEngine {
     p.x += dx * Math.min(1, dt * moveRate);
     p.y += (p.ty - p.y) * Math.min(1, dt * moveRate);
 
-    // 지형 공명 · 원소 교차 폭발 · 3-노드 태양광 기둥 각성
+    // ★ 지형 공명 · 원소 교차 폭발 3종 · 3-노드 화염 태양광 각성
     const radarBonus = (s.fighter.radarBonus || 1.0) * (1 + (s.upgrades.radar - 1) * 0.12);
     this.resonance.update(
       dt, W, H, p, radarBonus,
       react => {
         sfx.reaction();
-        this.notifyTop(s.lang === 'ko' ? react.ko : react.en, false);
-        this.spawnBurst(p.x, p.y - 36, react.color, 22);
-        s.eBullets = s.eBullets.filter(eb => Math.hypot(eb.x - p.x, eb.y - p.y) > 155);
-        for (const e of s.enemies) {
-          if (Math.hypot(e.x - p.x, e.y - p.y) < 220) {
-            e.hp -= 105;
-            if (react.id === 'crystal') e.slowTimer = 3.0;
+        this.addTrauma(0.55);
+        this.triggerHitstop(0.05);
+        this.notifyTop(s.lang === 'ko' ? react.ko : react.en, true);
+        this.spawnBurst(p.x, p.y - 30, react.color, 26);
+        this.spawnStarburst(p.x, p.y - 24, react.color, 58);
+        this.spawnHexWave(p.x, p.y - 20, react.color, 185);
+
+        if (react.id === 'superconduct') {
+          // ⚡❄️ 초전도 파쇄: 광역 연쇄 방전 충격파
+          for (const e of s.enemies) {
+            if (Math.hypot(e.x - p.x, e.y - p.y) < 320) {
+              this.hitEnemy(e, 145, true, '#78f4ff');
+              this.addFractalArc(p.x, p.y - 20, e.x, e.y, '#78f4ff', 2.4, 1);
+            }
+          }
+          if (s.boss) {
+            this.addFractalArc(p.x, p.y - 20, s.boss.x, s.boss.y, '#78f4ff', 3.0, 1);
+            this.damageBoss(240, true, true);
+          }
+        } else if (react.id === 'overload') {
+          // 🌿⚡ 과부하 폭주: 황금 추적 드론 12~18기 일제 돌격!
+          const droneCnt = 12 + this.resonance.getMkLevel('forest') * 2;
+          this.spawnDrones(p.x, p.y - 20, droneCnt, 48 + s.upgrades.weapon * 8, true);
+        } else if (react.id === 'crystal') {
+          // ❄️🌿 결정 붕괴: 주변 적 탄막 대량 소거 + 장갑 파쇄(6초간 피해 +45%)!
+          s.eBullets = s.eBullets.filter(eb => Math.hypot(eb.x - p.x, eb.y - p.y) > 240);
+          for (const e of s.enemies) {
+            e.slowTimer = 3.5;
+            e.armorShred = 6.0;
+            this.hitEnemy(e, 95, true, '#6effc8');
+          }
+          if (s.boss) {
+            s.boss.armorShred = 6.0;
+            this.damageBoss(190, true, true);
           }
         }
-        if (s.boss) this.damageBoss(160, true);
       },
       () => {
         sfx.solarOverdrive();
-        this.notifyTop(s.lang === 'ko' ? '☀️ 3-노드 태양광 기둥 각성!' : '☀️ 3-NODE SOLAR OVERDRIVE!', true);
+        this.addTrauma(0.75);
+        this.triggerHitstop(0.065);
+        this.spawnHexWave(p.x, p.y, '#ffd24c', 260);
+        this.spawnStarburst(p.x, p.y, '#fff5cc', 84);
+        this.notifyTop(s.lang === 'ko' ? '☀️ 3-노드 화염 태양광 오버드라이브 각성!' : '☀️ 3-NODE SOLAR OVERDRIVE UNLEASHED!', true);
         s.eBullets = [];
       }
     );
 
-    // 태양광 기둥 오버드라이브 지속 데미지
+    // ★ 태양광 기둥 오버드라이브 지속 피해 + 화면 전체 골든 연쇄 번개 폭주!
     if (this.resonance.solarTimer > 0) {
       for (const e of s.enemies) {
-        if (Math.abs(e.x - p.x) < 44 && e.y < p.y) e.hp -= 300 * dt;
+        if (Math.abs(e.x - p.x) < 56 && e.y < p.y) e.hp -= 360 * dt;
       }
-      if (s.boss && Math.abs(s.boss.x - p.x) < s.boss.size * 0.55) {
-        this.damageBoss(290 * dt, true);
+      if (s.boss && Math.abs(s.boss.x - p.x) < s.boss.size * 0.58) {
+        this.damageBoss(340 * dt, true, false);
+      }
+      s.solarBoltCd -= dt;
+      if (s.solarBoltCd <= 0) {
+        s.solarBoltCd = 0.24;
+        sfx.chainLightning();
+        const pool = [...s.enemies];
+        if (s.boss) pool.push(s.boss);
+        for (let k = 0; k < Math.min(3, pool.length); k++) {
+          const tgt = pool[Math.floor(Math.random() * pool.length)];
+          this.addFractalArc(p.x, p.y - 36, tgt.x, tgt.y, '#ffe45e', 2.8, 1);
+          this.spawnStarburst(tgt.x, tgt.y, '#ffe45e', 24);
+          if (tgt === s.boss) this.damageBoss(95, true, true);
+          else this.hitEnemy(tgt, 110, true, '#ffe45e');
+        }
       }
     }
 
-    // ★ P 아이템이 연사 속도에도 직접 반영 (-8%/단계 빨라짐!)
+    // 메인 발칸 + 기체 고유 무기 발사
     p.fireCd -= dt * 1000;
     if (p.fireCd <= 0) {
-      p.fireCd = s.fighter.fireRate * Math.max(0.72, 1 - (p.power - 1) * 0.08);
+      p.fireCd = s.fighter.fireRate * Math.max(0.70, 1 - (p.power - 1) * 0.08);
       this.firePlayerWeapon();
+    }
+
+    // 지형 시그니처 무기 발사 (헬릭스 빔 / 프랙탈 번개 / 에메랄드 드론)
+    p.specialCd -= dt;
+    if (p.specialCd <= 0) {
+      p.specialCd = Math.max(0.42, 0.86 - this.resonance.getMkLevel(this.resonance.activeElement) * 0.14);
+      this.fireTerrainSignature();
     }
 
     // 아군 탄환 이동
     for (let i = s.bullets.length - 1; i >= 0; i--) {
       const b = s.bullets[i];
       if (b.homing) {
-        let tgt = s.boss || null, bestD = 280;
+        let tgt = s.boss || null, bestD = 300;
         for (const e of s.enemies) {
           const d = Math.hypot(e.x - b.x, e.y - b.y);
           if (d < bestD) { bestD = d; tgt = e; }
         }
         if (tgt) {
           const ang = Math.atan2(tgt.y - b.y, tgt.x - b.x);
-          b.vx += (Math.cos(ang) * 560 - b.vx) * Math.min(1, dt * 8.5);
-          b.vy += (Math.sin(ang) * 560 - b.vy) * Math.min(1, dt * 8.5);
+          b.vx += (Math.cos(ang) * 580 - b.vx) * Math.min(1, dt * 8.5);
+          b.vy += (Math.sin(ang) * 580 - b.vy) * Math.min(1, dt * 8.5);
         }
       }
       b.x += b.vx * dt; b.y += b.vy * dt;
       if (b.y < -30 || b.y > H + 30 || b.x < -30 || b.x > W + 30) s.bullets.splice(i, 1);
     }
 
-    // 5개 세부 구역 돌파 -> 소형 보스(S2) -> 중형 보스(S4) -> 천안 최종 보스(S5)
+    // ★ 에메랄드 유도 드론 & 과부하 황금 드론 업데이트 (꼬리 잔상 포함)
+    for (let i = s.drones.length - 1; i >= 0; i--) {
+      const d = s.drones[i];
+      d.life -= dt;
+      d.trail.push({ x: d.x, y: d.y });
+      if (d.trail.length > 9) d.trail.shift();
+
+      let tgt = s.boss || null, bestD = 520;
+      for (const e of s.enemies) {
+        const dist = Math.hypot(e.x - d.x, e.y - d.y);
+        if (dist < bestD) { bestD = dist; tgt = e; }
+      }
+      if (tgt) {
+        const ang = Math.atan2(tgt.y - d.y, tgt.x - d.x);
+        d.vx += (Math.cos(ang) * 440 - d.vx) * Math.min(1, dt * 7.5);
+        d.vy += (Math.sin(ang) * 440 - d.vy) * Math.min(1, dt * 7.5);
+      }
+      d.x += d.vx * dt; d.y += d.vy * dt;
+
+      let hit = false;
+      for (const e of s.enemies) {
+        if (Math.hypot(e.x - d.x, e.y - d.y) < e.spec.size * 0.45) {
+          this.hitEnemy(e, d.dmg, true, d.col);
+          this.spawnBurst(d.x, d.y, d.col, 6);
+          hit = true; break;
+        }
+      }
+      if (!hit && s.boss && Math.hypot(s.boss.x - d.x, s.boss.y - d.y) < s.boss.size * 0.44) {
+        this.damageBoss(d.dmg, false, true);
+        this.spawnBurst(d.x, d.y, d.col, 6);
+        hit = true;
+      }
+      if (hit || d.life <= 0) s.drones.splice(i, 1);
+    }
+
+    // ★ 스테이지 5구역 진행 -> 작은 보스(32%) -> 거대 적 모함(66%) -> 애프터버너 워프 최종 보스(100%)
     if (s.phase === 'sector') {
       const prog = s.kills / s.targetKills;
       const nextSec = Math.min(5, Math.floor(prog * 5) + 1);
       if (nextSec > s.sector) {
         s.sector = nextSec;
-        this.notifyTop(`SECTOR ${s.sector} / 5`, false);
+        this.notifyTop(`SECTOR ${s.sector} / 5 · ${s.region[s.lang].city}`, false);
       }
       if (!s.miniBossDone && prog >= 0.32) {
         s.miniBossDone = true;
         s.phase = 'boss';
         this.spawnBoss('mini');
-      } else if (!s.midBossDone && prog >= 0.68) {
+      } else if (!s.midBossDone && prog >= 0.66) {
         s.midBossDone = true;
         s.phase = 'boss';
         this.spawnBoss('mid');
@@ -549,8 +852,8 @@ export class CombatEngine {
         this.spawnBoss('final');
       } else {
         s.spawnTimer -= dt * 1000;
-        if (s.spawnTimer <= 0 && s.enemies.length < 15) {
-          s.spawnTimer = Math.max(420, 780 - s.sector * 65);
+        if (s.spawnTimer <= 0 && s.enemies.length < 16) {
+          s.spawnTimer = Math.max(430, 820 - s.sector * 60 - s.region.tier * 14);
           this.spawnEnemyWave();
         }
       }
@@ -561,8 +864,11 @@ export class CombatEngine {
       const e = s.enemies[i];
       e.age += dt;
       if (e.slowTimer > 0) e.slowTimer -= dt;
-      const spdMult = e.slowTimer > 0 ? 0.45 : 1.0;
-      e.y += e.spec.speed * 58 * spdMult * dt;
+      if (e.armorShred > 0) e.armorShred -= dt;
+      if (e.hitFlash > 0) e.hitFlash -= dt;
+
+      const spdMult = e.slowTimer > 0 ? 0.44 : 1.0;
+      e.y += e.spec.speed * 56 * spdMult * dt;
       if (e.spec.role === 'swarm' || e.spec.role === 'fast') {
         e.x += Math.sin(e.age * 3.8) * 84 * spdMult * dt;
       }
@@ -570,14 +876,14 @@ export class CombatEngine {
 
       e.fireCd -= dt * 1000 * spdMult;
       if (e.fireCd <= 0 && e.y > 24 && e.y < H * 0.72) {
-        e.fireCd = e.spec.fireInt;
+        e.fireCd = Math.max(680, e.spec.fireInt / (1 + (s.region.tier - 1) * 0.04));
         const ang = Math.atan2(p.y - e.y, p.x - e.x);
         if (e.spec.role === 'sniper') {
-          s.beams.push({ x: e.x, y: e.y + 18, tx: p.x, ty: H, warn: 0.85, active: 0.28, col: '#ff30b0' });
+          s.beams.push({ x: e.x, y: e.y + 18, tx: p.x, ty: H, warn: 0.85, active: 0.28, col: '#ff30b0', sfxPlayed: false });
         } else if (e.spec.role === 'jammer') {
           s.eBullets.push({ x: e.x, y: e.y + 14, vx: Math.cos(ang) * 190, vy: Math.sin(ang) * 190, r: 7, col: '#b460ff', jam: true });
         } else if (e.spec.role === 'missile') {
-          s.eBullets.push({ x: e.x, y: e.y + 16, vx: Math.cos(ang) * 155, vy: Math.sin(ang) * 155, r: 5.5, col: '#ffaa30', homing: 1.7 });
+          s.eBullets.push({ x: e.x, y: e.y + 16, vx: Math.cos(ang) * 158, vy: Math.sin(ang) * 158, r: 5.5, col: '#ffaa30', homing: 1.7 });
         } else {
           s.eBullets.push({ x: e.x, y: e.y + 16, vx: Math.cos(ang) * 225, vy: Math.sin(ang) * 225, r: 4.5, col: '#ff5848' });
           if (e.spec.role === 'elite' || e.spec.role === 'gunship') {
@@ -589,17 +895,17 @@ export class CombatEngine {
 
       if (p.invuln <= 0 && Math.hypot(e.x - p.x, e.y - p.y) < e.spec.size * 0.36 + 15) {
         this.damagePlayer(18);
-        e.hp -= 45;
+        this.hitEnemy(e, 55, true);
       }
 
-      const hitR = e.spec.size * 0.42;
+      const hitR = e.spec.size * 0.44;
       for (let bi = s.bullets.length - 1; bi >= 0; bi--) {
         const b = s.bullets[bi];
         if (Math.hypot(b.x - e.x, b.y - e.y) < hitR) {
           const shieldCut = (e.spec.role === 'shield' && b.y > e.y) ? 0.45 : 1.0;
-          e.hp -= b.dmg * shieldCut;
+          this.hitEnemy(e, b.dmg * shieldCut, false, b.col);
           if (b.cryo) e.slowTimer = 2.2;
-          if (b.chain) this.triggerChainLightning(e.x, e.y, b.dmg, b.chain);
+          if (b.chain) this.triggerFractalChain(e.x, e.y, b.dmg, b.chain, new Set([e]));
           this.spawnBurst(b.x, b.y, b.col, 3);
           if (b.pierce > 0) b.pierce--;
           else s.bullets.splice(bi, 1);
@@ -611,49 +917,58 @@ export class CombatEngine {
         s.score += e.spec.score;
         s.kills++;
         p.empCharge = Math.min(100, p.empCharge + 4.5);
-        sfx.explode(false);
-        this.spawnBurst(e.x, e.y, e.spec.role === 'supply' ? '#ffe078' : '#ff7a45', 11);
-        if (e.spec.role === 'supply' || Math.random() < 0.08) {
-          s.pickups.push({ x: e.x, y: e.y, type: Math.random() < 0.55 ? 'power' : 'heal' });
+        this.resonance.solarGauge = Math.min(100, this.resonance.solarGauge + 1.2);
+        const isElite = e.spec.role === 'elite' || e.spec.role === 'supply';
+        sfx.explode(isElite);
+        this.addTrauma(isElite ? 0.32 : 0.14);
+        this.spawnBurst(e.x, e.y, e.spec.role === 'supply' ? '#ffe078' : '#ff7a45', isElite ? 18 : 11);
+        this.spawnStarburst(e.x, e.y, isElite ? '#ffe45e' : '#ff9a52', isElite ? 34 : 20);
+        this.spawnHexWave(e.x, e.y, isElite ? '#ffe078' : '#ff7a45', isElite ? 66 : 38);
+        if (e.spec.role === 'supply' || Math.random() < 0.085) {
+          s.pickups.push({ x: e.x, y: e.y, type: Math.random() < 0.58 ? 'power' : 'heal' });
         }
         s.enemies.splice(i, 1);
       } else if (e.y > H + 60) s.enemies.splice(i, 1);
     }
 
-    // ★ 천안 3단계 보스 업데이트 (소형 고속 비행체 / 중형 전함 / 천안 최종 보스 3페이즈)
+    // ★ 천안 3단계 보스 업데이트 (작은 보스 / 부위파괴 거대 모함 / 최종 랜드마크 보스 2페이즈 폭주)
     if (s.boss) {
       const b = s.boss;
       b.age += dt;
+      if (b.hitFlash > 0) b.hitFlash -= dt;
+      if (b.armorShred > 0) b.armorShred -= dt;
+
       if (b.y < b.targetY) b.y += 95 * dt;
       else if (b.kind === 'mini') {
-        // 소형 보스: 고속 좌우 기동 + 간헐적 전방 돌격
-        b.x = W * 0.5 + Math.sin(b.age * 2.1) * (W * 0.34);
-        b.y = b.targetY + Math.sin(b.age * 3.2) * 32;
+        b.x = W * 0.5 + Math.sin(b.age * 2.2) * (W * 0.34);
+        b.y = b.targetY + Math.sin(b.age * 3.1) * 30;
       } else {
-        b.x = W * 0.5 + Math.sin(b.age * 0.9) * (W * 0.24);
+        b.x = W * 0.5 + Math.sin(b.age * 0.85) * (W * 0.22);
       }
 
-      // 최종 보스 3단계 페이즈 전환
+      // 최종 보스 체력 50% 이하 -> 2페이즈 폭주 (예고선 궤도 레이저 + 재생 방어막!)
       const hpPct = b.hp / b.maxHp;
       if (b.kind === 'final') {
-        if (b.phase === 1 && hpPct <= 0.66) {
-          b.phase = 2; sfx.warning();
-          this.notifyTop(s.lang === 'ko' ? '⚡ PHASE 2 — 예고선 레이저 가동!' : '⚡ PHASE 2 — TELEGRAPH LASER!', true);
-        } else if (b.phase === 2 && hpPct <= 0.33) {
-          b.phase = 3; b.shield = b.maxShield; sfx.warning();
-          this.notifyTop(s.lang === 'ko' ? '🛡️ PHASE 3 — 재생 방어막 전개!' : '🛡️ PHASE 3 — REGEN SHIELD!', true);
+        if (b.phase === 1 && hpPct <= 0.50) {
+          b.phase = 2;
+          b.shield = b.maxShield;
+          sfx.warning();
+          this.addTrauma(0.65);
+          this.triggerHitstop(0.065);
+          this.spawnHexWave(b.x, b.y, b.color, 180);
+          this.notifyTop(s.lang === 'ko' ? '🔥 PHASE 2 폭주! 예고선 궤도 레이저 + 재생 방어막 가동!' : '🔥 PHASE 2 ENRAGE! ORBITAL LASER + REGEN SHIELD!', true);
         }
-        if (b.phase === 3 && b.shield < b.maxShield) {
-          b.shield = Math.min(b.maxShield, b.shield + b.maxShield * 0.032 * dt);
+        if (b.phase >= 2 && b.shield < b.maxShield) {
+          b.shield = Math.min(b.maxShield, b.shield + b.maxShield * 0.028 * dt);
         }
       }
 
-      // 예고선 레이저 (소형 보스 & 최종 보스 2~3단계)
+      // 예고선 궤도 레이저 (작은 보스 & 최종 보스 2페이즈 폭주)
       if ((b.kind === 'mini' || (b.kind === 'final' && b.phase >= 2)) && b.y >= b.targetY - 12) {
         b.laserCd -= dt;
         if (b.laserCd <= 0) {
-          b.laserCd = b.kind === 'mini' ? 3.2 : (b.phase === 3 ? 2.8 : 3.6);
-          s.beams.push({ x: b.x, y: b.y + 24, tx: p.x, ty: H, warn: 1.05, active: 0.42, col: b.color });
+          b.laserCd = b.kind === 'mini' ? 3.2 : 3.0;
+          s.beams.push({ x: b.x, y: b.y + 24, tx: p.x, ty: H, warn: 1.0, active: 0.45, col: b.color, sfxPlayed: false });
         }
       }
 
@@ -661,61 +976,129 @@ export class CombatEngine {
         this.damagePlayer(22);
       }
 
-      // 방어 기둥 / 중형 보스 날개 포탑 실체 충돌
-      const orbitR = b.size * 0.62;
-      for (const pl of b.pillars) {
-        if (pl.hp <= 0) continue;
-        if (pl.isWingTurret) {
-          pl.x = b.x + pl.wingOffX;
-          pl.y = b.y + pl.wingOffY;
-        } else {
-          const a = b.age * 1.45 + pl.angleOff;
-          pl.x = b.x + Math.cos(a) * orbitR;
-          pl.y = b.y + Math.sin(a) * orbitR;
-        }
-        for (let bi = s.bullets.length - 1; bi >= 0; bi--) {
-          const bl = s.bullets[bi];
-          if (Math.hypot(bl.x - pl.x, bl.y - pl.y) < 25) {
-            pl.hp -= bl.dmg;
-            this.spawnBurst(bl.x, bl.y, '#ff9040', 3);
-            s.bullets.splice(bi, 1);
-            if (pl.hp <= 0) {
-              sfx.explode(true);
-              this.spawnBurst(pl.x, pl.y, '#ffe082', 16);
-              this.notifyTop(s.lang === 'ko' ? '💥 방어 기둥 파괴! 본체 약점 노출!' : '💥 PYLON DESTROYED!', false);
+      // ★ 중간 보스(거대 적 모함) 순차 부위 파괴 처리: 1단계 방어막 생성기 -> 2단계 포탑 -> 3단계 원자로 코어!
+      if (b.parts) {
+        const activeStage = this.getActiveMothershipStage(b);
+        for (const pt of b.parts) {
+          if (pt.hitFlash > 0) pt.hitFlash -= dt;
+          if (pt.hp <= 0) continue;
+          pt.x = b.x + pt.ox;
+          pt.y = b.y + pt.oy;
+          if (pt.stage !== activeStage) continue; // 현재 단계 부위만 타격 가능!
+
+          for (let bi = s.bullets.length - 1; bi >= 0; bi--) {
+            const bl = s.bullets[bi];
+            if (Math.hypot(bl.x - pt.x, bl.y - pt.y) < pt.r + 10) {
+              pt.hp -= bl.dmg;
+              pt.hitFlash = 0.07;
+              this.spawnBurst(bl.x, bl.y, pt.col, 4);
+              s.bullets.splice(bi, 1);
+              if (pt.hp <= 0) {
+                sfx.partBreak();
+                this.addTrauma(0.58);
+                this.triggerHitstop(0.06);
+                this.spawnBurst(pt.x, pt.y, pt.col, 24);
+                this.spawnStarburst(pt.x, pt.y, '#ffe45e', 52);
+                this.spawnHexWave(pt.x, pt.y, pt.col, 110);
+                this.spawnDamageText(pt.x, pt.y, 420, true, 'PART BREAK!');
+                // 방어막 생성기 모두 파괴 시 모함 실드 즉시 붕괴!
+                const nextSt = this.getActiveMothershipStage(b);
+                if (pt.stage === 1 && nextSt >= 2) {
+                  b.shield = 0;
+                  this.notifyTop(s.lang === 'ko' ? '💥 방어막 생성기 파괴! 다음 목표: 회전 포탑!' : '💥 SHIELD DOWN! TARGET: TURRETS!', true);
+                } else if (pt.stage === 2 && nextSt >= 3) {
+                  this.notifyTop(s.lang === 'ko' ? '💥 회전 포탑 파괴! 중앙 오렌지 원자로 코어 노출!' : '💥 TURRETS DOWN! EXPOSED REACTOR CORE!', true);
+                } else if (pt.stage === 3) {
+                  this.notifyTop(s.lang === 'ko' ? '🔥 원자로 코어 붕괴! 모함 본체 최종 타격!' : '🔥 CORE BREACHED! FINISH MOTHERSHIP!', true);
+                }
+              }
             }
           }
         }
       }
 
-      // 보스별 고유 탄막 패턴 (난이도 현실화!)
+      // 최종 보스 회전 방어 기둥 실체 충돌
+      if (b.pillars && b.pillars.length) {
+        const orbitR = b.size * 0.62;
+        for (const pl of b.pillars) {
+          if (pl.hitFlash > 0) pl.hitFlash -= dt;
+          if (pl.hp <= 0) continue;
+          const a = b.age * 1.45 + pl.angleOff;
+          pl.x = b.x + Math.cos(a) * orbitR;
+          pl.y = b.y + Math.sin(a) * orbitR;
+          for (let bi = s.bullets.length - 1; bi >= 0; bi--) {
+            const bl = s.bullets[bi];
+            if (Math.hypot(bl.x - pl.x, bl.y - pl.y) < 26) {
+              pl.hp -= bl.dmg;
+              pl.hitFlash = 0.07;
+              this.spawnBurst(bl.x, bl.y, '#ff9040', 3);
+              s.bullets.splice(bi, 1);
+              if (pl.hp <= 0) {
+                sfx.partBreak();
+                this.addTrauma(0.45);
+                this.triggerHitstop(0.05);
+                this.spawnBurst(pl.x, pl.y, '#ffe082', 18);
+                this.spawnStarburst(pl.x, pl.y, '#ffe082', 38);
+                this.spawnHexWave(pl.x, pl.y, '#ff9040', 80);
+                this.notifyTop(s.lang === 'ko' ? '💥 방어 기둥 파괴! 본체 장갑 약화!' : '💥 PYLON DESTROYED!', false);
+              }
+            }
+          }
+        }
+      }
+
+      // ★ 보스 공격 패턴 (최종 보스 고유 3종 순환: 부채꼴 / 전방위 회전 링 / 고속 관통탄)
+      if (b.kind === 'final') {
+        b.patternTimer -= dt;
+        if (b.patternTimer <= 0) {
+          b.patternTimer = 4.2;
+          b.patternIdx = (b.patternIdx + 1) % 3;
+        }
+      }
+
       b.fireCd -= dt * 1000;
       if (b.fireCd <= 0 && b.y >= b.targetY - 12) {
         const angToP = Math.atan2(p.y - b.y, p.x - b.x);
+        const speedBoost = 1 + (s.region.tier - 1) * 0.04;
         if (b.kind === 'mini') {
-          b.fireCd = 820;
-          // 유도 미사일 2발 + 조준탄
-          s.eBullets.push({ x: b.x - 24, y: b.y + 18, vx: Math.cos(angToP - 0.3) * 165, vy: Math.sin(angToP - 0.3) * 165, r: 5.5, col: '#ff5268', homing: 1.5 });
-          s.eBullets.push({ x: b.x + 24, y: b.y + 18, vx: Math.cos(angToP + 0.3) * 165, vy: Math.sin(angToP + 0.3) * 165, r: 5.5, col: '#ff5268', homing: 1.5 });
+          b.fireCd = 780;
+          for (let k = -2; k <= 2; k++) {
+            const a = angToP + k * 0.17;
+            s.eBullets.push({ x: b.x, y: b.y + 18, vx: Math.cos(a) * 220 * speedBoost, vy: Math.sin(a) * 220 * speedBoost, r: 5.0, col: '#ff5268' });
+          }
         } else if (b.kind === 'mid') {
-          b.fireCd = 860;
-          // 부채꼴 7발 탄막
+          b.fireCd = 820;
           for (let k = -3; k <= 3; k++) {
             const a = angToP + k * 0.16;
-            s.eBullets.push({ x: b.x, y: b.y + 20, vx: Math.cos(a) * 215, vy: Math.sin(a) * 215, r: 5.2, col: '#ff9b30' });
+            s.eBullets.push({ x: b.x, y: b.y + 24, vx: Math.cos(a) * 210 * speedBoost, vy: Math.sin(a) * 210 * speedBoost, r: 5.2, col: '#ff9b30' });
           }
         } else {
-          // 최종 보스: 페이즈별 회전 탄막 + 플레이어 조준 3연사 동시 발사!
-          b.fireCd = b.phase === 3 ? 620 : (b.phase === 2 ? 760 : 920);
-          const count = b.phase === 3 ? 12 : (b.phase === 2 ? 9 : 7);
-          const baseA = b.age * 1.4;
-          for (let k = 0; k < count; k++) {
-            const a = baseA + (Math.PI * 2 * k) / count;
-            s.eBullets.push({ x: b.x, y: b.y + 12, vx: Math.cos(a) * 205, vy: Math.sin(a) * 205, r: 5.5, col: b.color });
-          }
-          for (let k = -1; k <= 1; k++) {
-            const a = angToP + k * 0.14;
-            s.eBullets.push({ x: b.x, y: b.y + 18, vx: Math.cos(a) * 255, vy: Math.sin(a) * 255, r: 4.8, col: '#ff4a3d' });
+          // 최종 보스 고유 패턴 3종 (2페이즈 폭주 시 발사 속도 및 밀도 증가)
+          const p2 = b.phase >= 2;
+          if (b.patternIdx === 0) {
+            // 패턴 1: 광역 부채꼴 탄막
+            b.fireCd = p2 ? 580 : 760;
+            const span = p2 ? 4 : 3;
+            for (let k = -span; k <= span; k++) {
+              const a = angToP + k * 0.14;
+              s.eBullets.push({ x: b.x, y: b.y + 20, vx: Math.cos(a) * 225 * speedBoost, vy: Math.sin(a) * 225 * speedBoost, r: 5.4, col: b.color });
+            }
+          } else if (b.patternIdx === 1) {
+            // 패턴 2: 전방위 회전 링 탄막
+            b.fireCd = p2 ? 640 : 840;
+            const count = p2 ? 14 : 10;
+            const baseA = b.age * 1.65;
+            for (let k = 0; k < count; k++) {
+              const a = baseA + (Math.PI * 2 * k) / count;
+              s.eBullets.push({ x: b.x, y: b.y + 12, vx: Math.cos(a) * 200 * speedBoost, vy: Math.sin(a) * 200 * speedBoost, r: 5.2, col: b.color });
+            }
+          } else {
+            // 패턴 3: 고속 관통 조준탄 (초고속 3연발)
+            b.fireCd = p2 ? 480 : 640;
+            for (let k = -1; k <= 1; k++) {
+              const a = angToP + k * 0.08;
+              s.eBullets.push({ x: b.x, y: b.y + 20, vx: Math.cos(a) * 320 * speedBoost, vy: Math.sin(a) * 320 * speedBoost, r: 5.8, col: '#ff4238' });
+            }
           }
         }
       }
@@ -724,7 +1107,7 @@ export class CombatEngine {
       for (let bi = s.bullets.length - 1; bi >= 0; bi--) {
         const bl = s.bullets[bi];
         if (Math.hypot(bl.x - b.x, bl.y - b.y) < bHitR) {
-          this.damageBoss(bl.dmg, false);
+          this.damageBoss(bl.dmg, false, false);
           this.spawnBurst(bl.x, bl.y, b.color, 3);
           s.bullets.splice(bi, 1);
         }
@@ -732,16 +1115,20 @@ export class CombatEngine {
 
       if (b.hp <= 0) {
         sfx.explode(true);
-        this.spawnBurst(b.x, b.y, b.color, 40);
-        s.score += b.kind === 'final' ? 8000 : (b.kind === 'mid' ? 2800 : 1400);
+        this.addTrauma(0.95);
+        this.triggerHitstop(0.08);
+        this.spawnBurst(b.x, b.y, b.color, 46);
+        this.spawnStarburst(b.x, b.y, '#fff2b0', 96);
+        this.spawnHexWave(b.x, b.y, b.color, 240);
+        s.score += b.kind === 'final' ? 10000 : (b.kind === 'mid' ? 3500 : 1600);
         p.empCharge = 100;
         s.eBullets = []; s.beams = [];
         const knd = b.kind;
         s.boss = null;
         if (knd !== 'final') {
           s.phase = 'sector';
-          s.pickups.push({ x: W * 0.5 - 24, y: 180, type: 'power' });
-          s.pickups.push({ x: W * 0.5 + 24, y: 185, type: 'heal' });
+          s.pickups.push({ x: W * 0.5 - 26, y: 185, type: 'power' });
+          s.pickups.push({ x: W * 0.5 + 26, y: 190, type: 'heal' });
         } else {
           s.phase = 'victory';
           this.running = false;
@@ -751,11 +1138,16 @@ export class CombatEngine {
       }
     }
 
-    // 예고선 레이저 업데이트 & 피격
+    // 예고선 궤도 레이저 업데이트 & 발사음 + 피격
     for (let i = s.beams.length - 1; i >= 0; i--) {
       const bm = s.beams[i];
       if (bm.warn > 0) bm.warn -= dt;
       else {
+        if (!bm.sfxPlayed) {
+          bm.sfxPlayed = true;
+          sfx.bossLaser();
+          this.addTrauma(0.32);
+        }
         bm.active -= dt;
         if (p.invuln <= 0 && this.pointToSegDist(p.x, p.y, bm.x, bm.y, bm.tx, bm.ty) < 18) {
           this.damagePlayer(22);
@@ -782,24 +1174,27 @@ export class CombatEngine {
       }
     }
 
-    // 보급 아이템 (★ P 아이템 획득 즉시 1~4단계 화력·탄수·연사 체감!)
+    // 보급 아이템 ([P] 3발->5발->7발 + 화력 실효!)
     for (let i = s.pickups.length - 1; i >= 0; i--) {
       const pk = s.pickups[i];
-      pk.y += 110 * dt;
+      pk.y += 108 * dt;
       if (Math.hypot(pk.x - p.x, pk.y - p.y) < 34) {
         sfx.pickup();
         if (pk.type === 'power') {
           p.power = Math.min(4, p.power + 1);
-          this.notifyTop(s.lang === 'ko' ? `🔥 화력 파워업! LV.${p.power}` : `🔥 WEAPON POWER UP! LV.${p.power}`, false);
+          const shots = p.power >= 3 ? 7 : (p.power === 2 ? 5 : 3);
+          this.notifyTop(s.lang === 'ko' ? `🔥 [P] 화력 강화! LV.${p.power} (발칸 ${shots}발)` : `🔥 [P] POWER UP! LV.${p.power} (${shots}-SHOT)`, false);
         } else {
-          p.hp = Math.min(p.maxHp, p.hp + 38);
-          this.notifyTop(s.lang === 'ko' ? '💚 기체 실드 회복 +38' : '💚 SHIELD RESTORED +38', false);
+          p.hp = Math.min(p.maxHp, p.hp + 40);
+          this.notifyTop(s.lang === 'ko' ? '💚 기체 실드 회복 +40' : '💚 SHIELD RESTORED +40', false);
         }
-        this.spawnBurst(p.x, p.y, pk.type === 'power' ? '#38e8ff' : '#4dff99', 10);
+        this.spawnBurst(p.x, p.y, pk.type === 'power' ? '#38e8ff' : '#4dff99', 12);
+        this.spawnStarburst(p.x, p.y, '#ffe45e', 28);
         s.pickups.splice(i, 1);
       } else if (pk.y > H + 20) s.pickups.splice(i, 1);
     }
 
+    // 이펙트 감쇠 (파티클 · 프랙탈 번개 · 헬릭스 빔 · 스타버스트 · 육각 충격파 · 데미지 텍스트)
     for (let i = s.particles.length - 1; i >= 0; i--) {
       const pt = s.particles[i];
       pt.x += pt.vx; pt.y += pt.vy; pt.life -= dt * 2.3;
@@ -809,145 +1204,406 @@ export class CombatEngine {
       s.arcs[i].life -= dt;
       if (s.arcs[i].life <= 0) s.arcs.splice(i, 1);
     }
+    for (let i = s.helixBeams.length - 1; i >= 0; i--) {
+      s.helixBeams[i].life -= dt;
+      if (s.helixBeams[i].life <= 0) s.helixBeams.splice(i, 1);
+    }
+    for (let i = s.starbursts.length - 1; i >= 0; i--) {
+      s.starbursts[i].life -= dt * 3.8;
+      if (s.starbursts[i].life <= 0) s.starbursts.splice(i, 1);
+    }
+    for (let i = s.hexWaves.length - 1; i >= 0; i--) {
+      const hw = s.hexWaves[i];
+      hw.r += (hw.maxR - hw.r) * Math.min(1, dt * 8.5);
+      hw.life -= dt * 2.5;
+      if (hw.life <= 0) s.hexWaves.splice(i, 1);
+    }
+    for (let i = s.dmgTexts.length - 1; i >= 0; i--) {
+      const dtTxt = s.dmgTexts[i];
+      dtTxt.age += dt;
+      dtTxt.y += dtTxt.vy * dt;
+      dtTxt.vy *= 0.92;
+      dtTxt.life -= dt * 1.35;
+      if (dtTxt.life <= 0) s.dmgTexts.splice(i, 1);
+    }
 
     this.cb.onHud && this.cb.onHud(this.getHudSnapshot());
   }
 
   damagePlayer(amount) {
-    const p = this.state.player;
+    const s = this.state;
+    const p = s.player;
     p.hp -= amount;
-    p.invuln = 0.70;
+    p.invuln = 0.85;
+    p.hitFlash = 0.14;
+    this.addTrauma(0.45);
     sfx.damage();
-    this.spawnBurst(p.x, p.y, '#ff4545', 14);
+    this.spawnBurst(p.x, p.y, '#ff5268', 16);
     if (p.hp <= 0) {
-      this.state.phase = 'defeat';
+      p.hp = 0;
       this.running = false;
-      this.cb.onFinish && this.cb.onFinish({
-        victory: false,
-        score: this.state.score,
-        region: this.state.region,
-        revivedThisRun: this.state.revivedThisRun
-      });
+      sfx.explode(true);
+      this.cb.onHud && this.cb.onHud(this.getHudSnapshot());
+      this.cb.onFinish && this.cb.onFinish({ victory: false, score: s.score, region: s.region, revivedThisRun: s.revivedThisRun });
     }
   }
 
   pointToSegDist(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1, dy = y2 - y1;
-    const lenSq = dx * dx + dy * dy + 1e-6;
+    const lenSq = dx * dx + dy * dy || 1;
     const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
     return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
   }
 
+  drawHexagon(ctx, x, y, r, color, alpha) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.6;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 6;
+      const hx = x + Math.cos(a) * r;
+      const hy = y + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawStarburst(ctx, sb) {
+    ctx.save();
+    ctx.translate(sb.x, sb.y);
+    ctx.rotate(sb.rot);
+    ctx.globalAlpha = Math.max(0, sb.life);
+    const len = sb.size * (1.35 - sb.life * 0.45);
+    ctx.strokeStyle = sb.color;
+    ctx.shadowColor = sb.color;
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 2.8 * sb.life;
+    ctx.beginPath();
+    ctx.moveTo(-len, 0); ctx.lineTo(len, 0);
+    ctx.moveTo(0, -len); ctx.lineTo(0, len);
+    ctx.stroke();
+    ctx.lineWidth = 1.6 * sb.life;
+    const d = len * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(-d, -d); ctx.lineTo(d, d);
+    ctx.moveTo(-d, d); ctx.lineTo(d, -d);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(2, 6 * sb.life), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawThrusterFlame(ctx, x, y, w, h, color = '#ff8c24', flipUp = false) {
+    const fl = h * (0.75 + Math.random() * 0.45);
+    const dir = flipUp ? -1 : 1;
+    ctx.save();
+    const g = ctx.createLinearGradient(x, y, x, y + fl * dir);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.35, color);
+    g.addColorStop(1, 'rgba(255, 80, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(x - w * 0.5, y);
+    ctx.lineTo(x + w * 0.5, y);
+    ctx.lineTo(x, y + fl * dir);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   draw() {
     const s = this.state;
+    if (!s) return;
     const ctx = this.ctx;
     const W = this.viewW;
     const H = this.viewH;
+    const p = s.player;
 
-    // 1) 천안 안전 구역 오프라인 내장 위성 배경 (15px/s 초저속 순회)
+    ctx.save();
+    // ★ Juice 1: 트라우마 제곱(Trauma²) 화면 흔들림
+    if (s.trauma > 0.005) {
+      const mag = s.trauma * s.trauma * 15;
+      ctx.translate((Math.random() * 2 - 1) * mag, (Math.random() * 2 - 1) * mag);
+    }
+
+    // 1) 천안 VWorld 오프라인 위성 배경
     this.mapBg.draw(ctx, W, H, s.lang);
 
-    // 2) 지형 에너지 존 & 흡수 볼텍스 오브
+    // 애프터버너 워프 스피드라인 연출
+    if (s.warpTimer > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(130, 238, 255, 0.55)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 20; i++) {
+        const lx = (i * 37 + s.time * 120) % W;
+        const ly = (i * 89 + s.time * 1400) % H;
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx, ly + 65); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2) 지형 에너지 존 & 지상 에너지 흡수 볼텍스
     this.resonance.drawZones(ctx);
 
-    // 3) 보급 아이템
-    for (const pk of s.pickups) {
-      ctx.fillStyle = pk.type === 'power' ? '#38e8ff' : '#4dff99';
-      ctx.beginPath(); ctx.arc(pk.x, pk.y, 11, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#04121b'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(pk.type === 'power' ? 'P' : '+', pk.x, pk.y + 4);
+    // 3) 🌊 수변 빙결 헬릭스(이중 나선) 관통 빔
+    for (const hb of s.helixBeams) {
+      const alpha = Math.min(1, hb.life * 4.5);
+      const dx = hb.x2 - hb.x1, dy = hb.y2 - hb.y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      // 중심 빙결 코어 빔
+      ctx.strokeStyle = '#e0fbff';
+      ctx.shadowColor = '#38e8ff';
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath(); ctx.moveTo(hb.x1, hb.y1); ctx.lineTo(hb.x2, hb.y2); ctx.stroke();
+      // 이중 나선 헬릭스 파동
+      ctx.strokeStyle = '#38e8ff';
+      ctx.lineWidth = 2.0;
+      for (const sign of [-1, 1]) {
+        ctx.beginPath();
+        const segs = 18;
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          const wave = Math.sin(t * Math.PI * 5 + s.time * 24) * 9 * sign;
+          const px = hb.x1 + dx * t + nx * wave;
+          const py = hb.y1 + dy * t + ny * wave;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
-    // 4) 일반 적기 10종
-    for (const e of s.enemies) {
-      const img = this.getImg(e.spec.sprite);
-      const sz = e.spec.size;
-      if (img) ctx.drawImage(img, e.x - sz / 2, e.y - sz / 2, sz, sz);
-      if (e.slowTimer > 0) {
-        ctx.strokeStyle = '#6cf0ff'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(e.x, e.y, sz * 0.44, 0, Math.PI * 2); ctx.stroke();
-      }
-      if (e.hp < e.maxHp) {
-        ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(e.x - 20, e.y - sz / 2 - 6, 40, 4);
-        ctx.fillStyle = '#ff5848'; ctx.fillRect(e.x - 20, e.y - sz / 2 - 6, 40 * (e.hp / e.maxHp), 4);
-      }
+    // 4) ⚡ 도심 골든-오렌지 프랙탈 연쇄 번개
+    for (const a of s.arcs) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, a.life * 5);
+      ctx.strokeStyle = a.col;
+      ctx.shadowColor = a.col;
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = a.width;
+      ctx.beginPath();
+      a.pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = a.width * 0.42;
+      ctx.stroke();
+      ctx.restore();
     }
 
-    // 5) 보스 + 강력한 에너지 아우라 + 실체 방어 기둥 + 재생 방어막
-    if (s.boss) {
-      const b = s.boss;
-      // ★ 천안 최종 보스 화면을 압도하는 붉은/청록/황금 에너지 아우라!
-      const auraR = b.size * (0.78 + Math.sin(b.age * 4.2) * 0.08);
-      const aura = ctx.createRadialGradient(b.x, b.y, b.size * 0.2, b.x, b.y, auraR);
-      aura.addColorStop(0, b.auraColor || 'rgba(255,80,60,0.45)');
-      aura.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath(); ctx.arc(b.x, b.y, auraR, 0, Math.PI * 2); ctx.fill();
-
-      const bImg = this.getImg(b.sprite);
-      const pImg = this.getImg(b.pillarSprite);
-      if (bImg) ctx.drawImage(bImg, b.x - b.size / 2, b.y - b.size / 2, b.size, b.size);
-
-      if (b.shield > 0) {
-        ctx.strokeStyle = 'rgba(80, 230, 255, 0.88)';
-        ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.arc(b.x, b.y, b.size * 0.50, 0, Math.PI * 2); ctx.stroke();
-      }
-      for (const pl of b.pillars) {
-        if (pl.hp <= 0) continue;
-        if (pImg) ctx.drawImage(pImg, pl.x - 22, pl.y - 22, 44, 44);
-        ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(pl.x - 16, pl.y - 27, 32, 4);
-        ctx.fillStyle = '#ff9838'; ctx.fillRect(pl.x - 16, pl.y - 27, 32 * (pl.hp / pl.maxHp), 4);
-      }
-    }
-
-    // 6) 예고선 레이저 & 연쇄 번개 아크
+    // 5) 예고선 궤도 레이저
     for (const bm of s.beams) {
       ctx.save();
       if (bm.warn > 0) {
-        ctx.strokeStyle = 'rgba(255, 65, 65, 0.78)'; ctx.lineWidth = 2; ctx.setLineDash([7, 7]);
+        ctx.strokeStyle = bm.col;
+        ctx.globalAlpha = 0.65;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
         ctx.beginPath(); ctx.moveTo(bm.x, bm.y); ctx.lineTo(bm.tx, bm.ty); ctx.stroke();
       } else {
-        ctx.strokeStyle = bm.col; ctx.lineWidth = 14; ctx.globalAlpha = 0.78;
+        ctx.strokeStyle = bm.col;
+        ctx.shadowColor = bm.col;
+        ctx.shadowBlur = 18;
+        ctx.lineWidth = 18;
         ctx.beginPath(); ctx.moveTo(bm.x, bm.y); ctx.lineTo(bm.tx, bm.ty); ctx.stroke();
-        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5; ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 6;
         ctx.beginPath(); ctx.moveTo(bm.x, bm.y); ctx.lineTo(bm.tx, bm.ty); ctx.stroke();
       }
       ctx.restore();
     }
-    for (const a of s.arcs) {
-      ctx.strokeStyle = a.col; ctx.lineWidth = 2.5;
-      const mx = (a.x1 + a.x2) * 0.5 + (Math.random() - 0.5) * 18;
-      const my = (a.y1 + a.y2) * 0.5 + (Math.random() - 0.5) * 18;
-      ctx.beginPath(); ctx.moveTo(a.x1, a.y1); ctx.lineTo(mx, my); ctx.lineTo(a.x2, a.y2); ctx.stroke();
+
+    // 6) 일반 적기 10종 (고도 그림자 + 추진기 화염 + 피격 백색 섬광 + 장갑파쇄 표시)
+    for (const e of s.enemies) {
+      // 고도 그림자
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(e.x + 9, e.y + 13, e.spec.size * 0.34, e.spec.size * 0.24, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 후방 추진기 화염 (위쪽에서 내려오므로 상단 추진기)
+      this.drawThrusterFlame(ctx, e.x, e.y - e.spec.size * 0.36, 6, 13, '#ff6830', true);
+
+      const img = this.getImg(e.spec.sprite);
+      ctx.save();
+      if (e.slowTimer > 0) ctx.filter = 'hue-rotate(150deg) brightness(1.2)';
+      if (e.hitFlash > 0) ctx.filter = 'brightness(2.8) contrast(1.4)';
+      if (img) ctx.drawImage(img, e.x - e.spec.size / 2, e.y - e.spec.size / 2, e.spec.size, e.spec.size);
+      ctx.restore();
+
+      if (e.armorShred > 0) {
+        ctx.strokeStyle = '#6effc8';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(e.x, e.y, e.spec.size * 0.44, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (e.hp < e.maxHp) {
+        const bw = e.spec.size * 0.72;
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(e.x - bw / 2, e.y - e.spec.size / 2 - 7, bw, 4);
+        ctx.fillStyle = '#ff5268';
+        ctx.fillRect(e.x - bw / 2, e.y - e.spec.size / 2 - 7, bw * Math.max(0, e.hp / e.maxHp), 4);
+      }
     }
 
-    // 7) 아군 탄환 & 적 탄환
-    for (const bl of s.bullets) {
-      ctx.fillStyle = bl.col;
-      ctx.fillRect(bl.x - bl.w / 2, bl.y - bl.h / 2, bl.w, bl.h);
+    // 7) 3단계 보스 렌더링 (에너지 아우라 + 고도 그림자 + 피격 섬광 + 부위 파괴 UI)
+    if (s.boss) {
+      const b = s.boss;
+      const pulse = 1 + Math.sin(b.age * 4.5) * 0.08;
+      const auraR = b.size * 0.80 * pulse;
+      const auraGrad = ctx.createRadialGradient(b.x, b.y, b.size * 0.14, b.x, b.y, auraR);
+      auraGrad.addColorStop(0, b.auraColor || 'rgba(255, 80, 60, 0.45)');
+      auraGrad.addColorStop(0.65, 'rgba(0,0,0,0.08)');
+      auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath(); ctx.arc(b.x, b.y, auraR, 0, Math.PI * 2); ctx.fill();
+
+      // 고도 그림자
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(b.x + 12, b.y + 18, b.size * 0.42, b.size * 0.28, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 추진기 화염 (비행체/모함 보스)
+      if (b.kind !== 'final') {
+        this.drawThrusterFlame(ctx, b.x - b.size * 0.18, b.y - b.size * 0.36, 12, 24, b.color, true);
+        this.drawThrusterFlame(ctx, b.x + b.size * 0.18, b.y - b.size * 0.36, 12, 24, b.color, true);
+      }
+
+      const bImg = this.getImg(b.sprite);
+      ctx.save();
+      if (b.hitFlash > 0) ctx.filter = 'brightness(2.5)';
+      if (bImg) ctx.drawImage(bImg, b.x - b.size / 2, b.y - b.size / 2, b.size, b.size);
+      ctx.restore();
+
+      if (b.shield > 0) {
+        ctx.strokeStyle = '#66f0ff';
+        ctx.lineWidth = 3.2;
+        ctx.shadowColor = '#66f0ff';
+        ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.size * 0.54, 0, Math.PI * 2); ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+
+      // ★ 거대 적 모함 순차 부위 파괴 마커 (방어막 생성기 -> 회전 포탑 -> 원자로 코어)
+      if (b.parts) {
+        const activeSt = this.getActiveMothershipStage(b);
+        for (const pt of b.parts) {
+          if (pt.hp <= 0) continue;
+          const px = b.x + pt.ox, py = b.y + pt.oy;
+          const isTarget = pt.stage === activeSt;
+          ctx.save();
+          ctx.fillStyle = pt.hitFlash > 0 ? '#ffffff' : pt.col;
+          ctx.globalAlpha = isTarget ? 0.92 : 0.35;
+          ctx.shadowColor = pt.col;
+          ctx.shadowBlur = isTarget ? 14 : 4;
+          ctx.beginPath(); ctx.arc(px, py, pt.r * 0.55, 0, Math.PI * 2); ctx.fill();
+          if (isTarget) {
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath(); ctx.arc(px, py, pt.r * 0.92, 0, Math.PI * 2); ctx.stroke();
+            ctx.setLineDash([]);
+            // 부위 체력바
+            ctx.fillStyle = 'rgba(0,0,0,0.72)';
+            ctx.fillRect(px - 18, py - pt.r - 8, 36, 4);
+            ctx.fillStyle = pt.col;
+            ctx.fillRect(px - 18, py - pt.r - 8, 36 * Math.max(0, pt.hp / pt.maxHp), 4);
+          }
+          ctx.restore();
+        }
+      }
+
+      // 최종 보스 회전 방어 기둥
+      const pImg = b.pillarSprite ? this.getImg(b.pillarSprite) : null;
+      if (b.pillars) {
+        for (const pl of b.pillars) {
+          if (pl.hp <= 0) continue;
+          ctx.save();
+          if (pl.hitFlash > 0) ctx.filter = 'brightness(2.5)';
+          if (pImg) ctx.drawImage(pImg, pl.x - 22, pl.y - 22, 44, 44);
+          ctx.restore();
+          ctx.fillStyle = '#ff9040';
+          ctx.fillRect(pl.x - 14, pl.y - 26, 28 * (pl.hp / pl.maxHp), 3.5);
+        }
+      }
+    }
+
+    // 8) 🌿 에메랄드 유도 드론 & 과부하 황금 드론 (꼬리 잔상)
+    for (const d of s.drones) {
+      ctx.save();
+      if (d.trail.length > 1) {
+        ctx.strokeStyle = d.col;
+        ctx.lineWidth = 3.0;
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        d.trail.forEach((tp, idx) => idx === 0 ? ctx.moveTo(tp.x, tp.y) : ctx.lineTo(tp.x, tp.y));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = d.col;
+      ctx.shadowColor = d.glow;
+      ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(d.x, d.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // 9) 아군 탄환 · 적 탄환 · 보급 아이템
+    for (const b of s.bullets) {
+      ctx.fillStyle = b.col;
+      ctx.fillRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
     }
     for (const eb of s.eBullets) {
       ctx.fillStyle = eb.col;
       ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r * 0.42, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r * 0.45, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const pk of s.pickups) {
+      ctx.fillStyle = pk.type === 'power' ? '#38e8ff' : '#4dff99';
+      ctx.beginPath(); ctx.arc(pk.x, pk.y, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#04101c';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(pk.type === 'power' ? 'P' : '+', pk.x, pk.y + 4);
     }
 
-    // 8) 3-노드 태양광 기둥 오버드라이브
-    this.resonance.drawSolarOverdrive(ctx, W, H, s.player);
+    // 10) 아군 전투기 (블렌더 3D 투명 PNG + 고도 그림자 + 쌍발 추진기 화염 + 3-노드 공전 위성 소켓)
+    const bankKey = p.dx < -3.5 ? 'left' : (p.dx > 3.5 ? 'right' : 'center');
+    const shipImg = this.getImg(s.fighter.sprites[bankKey]);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.40)';
+    ctx.beginPath();
+    ctx.ellipse(p.x + 10, p.y + 14, 24, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+    this.drawThrusterFlame(ctx, p.x - 9, p.y + 24, 7, 18, s.fighter.accent, false);
+    this.drawThrusterFlame(ctx, p.x + 9, p.y + 24, 7, 18, s.fighter.accent, false);
 
-    // 9) 아군 전투기 (3각도 투명 PNG)
-    const p = s.player;
-    const sprUrl = p.dx < -3.5 ? s.fighter.sprites.left : (p.dx > 3.5 ? s.fighter.sprites.right : s.fighter.sprites.center);
-    const pImg = this.getImg(sprUrl);
-    const pSz = Math.min(W * 0.24, 98);
-    if (pImg) {
-      ctx.globalAlpha = p.invuln > 0 ? (Math.sin(s.time * 36) > 0 ? 0.4 : 0.95) : 1;
-      ctx.drawImage(pImg, p.x - pSz / 2, p.y - pSz / 2, pSz, pSz);
-      ctx.globalAlpha = 1;
-    }
+    ctx.save();
+    if (p.invuln > 0 && Math.floor(s.time * 16) % 2 === 0) ctx.globalAlpha = 0.45;
+    if (p.hitFlash > 0) ctx.filter = 'brightness(2.5)';
+    if (shipImg) ctx.drawImage(shipImg, p.x - 35, p.y - 35, 70, 70);
+    ctx.restore();
 
+    this.resonance.drawOrbitSockets(ctx, p);
+
+    // 11) 화염 태양광 오버드라이브 (좌·우·하단 붉은 화염 오라 + 백색/황금 태양광 기둥)
+    this.resonance.drawSolarOverdrive(ctx, W, H, p);
+
+    // 12) 광학 스타버스트 · 육각 충격파 · 파티클
+    for (const hw of s.hexWaves) this.drawHexagon(ctx, hw.x, hw.y, hw.r, hw.color, hw.life);
+    for (const sb of s.starbursts) this.drawStarburst(ctx, sb);
     for (const pt of s.particles) {
       ctx.globalAlpha = Math.max(0, pt.life);
       ctx.fillStyle = pt.color;
@@ -955,9 +1611,27 @@ export class CombatEngine {
     }
     ctx.globalAlpha = 1;
 
+    // 13) ★ 폭주 데미지 텍스트 (K 단위 팝인 확대→축소 + 붉은/황금 외곽선)
+    for (const dtTxt of s.dmgTexts) {
+      ctx.save();
+      const pop = dtTxt.age < 0.12 ? (0.7 + (dtTxt.age / 0.12) * 0.72) : Math.max(1.0, 1.42 - (dtTxt.age - 0.12) * 1.8);
+      ctx.translate(dtTxt.x, dtTxt.y);
+      ctx.scale(pop, pop);
+      ctx.globalAlpha = Math.max(0, Math.min(1, dtTxt.life * 1.4));
+      ctx.font = dtTxt.isCrit ? '900 17px "Malgun Gothic", sans-serif' : '700 12px "Malgun Gothic", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = dtTxt.isCrit ? 3.5 : 2.2;
+      ctx.strokeStyle = dtTxt.stroke;
+      ctx.strokeText(dtTxt.text, 0, 0);
+      ctx.fillStyle = dtTxt.col;
+      ctx.fillText(dtTxt.text, 0, 0);
+      ctx.restore();
+    }
+
     if (s.empFlash > 0) {
       ctx.fillStyle = `rgba(56, 232, 255, ${s.empFlash * 0.35})`;
       ctx.fillRect(0, 0, W, H);
     }
+    ctx.restore();
   }
 }

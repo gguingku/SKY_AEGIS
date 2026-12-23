@@ -1,0 +1,26 @@
+# 보안 및 서명 키 (절대 커밋 금지)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+.env
+.env.*
+key.properties
+local.properties
+google-services.json
+secrets/
+
+# 빌드 및 캐시 임시 파일
+node_modules/
+android/build/
+android/app/build/
+android/.gradle/
+.gradle/
+dist/
+*.log
+*.tmp
+*.zip
+*.blend1
+.DS_Store
+Thumbs.db

@@ -26,6 +26,19 @@ html, body {
   background: rgba(16, 30, 48, 0.85); color: #d8f0ff;
   border: 1px solid rgba(90, 170, 230, 0.35); cursor: pointer;
 }
+.fighter-pick-box {
+  background: rgba(12, 22, 36, 0.9); border: 1px solid rgba(56, 232, 255, 0.32);
+  border-radius: 14px; padding: 9px 10px; display: flex; flex-direction: column; gap: 7px;
+}
+.picked-weapon { font-size: 11.5px; font-weight: 900; color: #7ceeff; text-align: center; }
+.fighter-strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.f-chip {
+  padding: 5px 3px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(6, 12, 22, 0.9); color: #b8d2ea; font-size: 9.5px; font-weight: 800;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer;
+}
+.f-chip img { width: 34px; height: 34px; object-fit: contain; }
+.f-chip.active { border-color: #ffe066; background: rgba(255, 224, 102, 0.16); color: #fff; box-shadow: 0 0 12px rgba(255, 224, 102, 0.35); }
 
 .ver-card {
   position: relative; border-radius: 16px; padding: 12px;

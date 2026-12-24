@@ -2,7 +2,7 @@
 // SKY AEGIS v1.0 — 3-Version Showcase Hub Controller
 // ============================================================================
 
-import { V1ShowcaseEngine, MODE_CONFIGS } from './v1_engine.js';
+import { V1ShowcaseEngine, MODE_CONFIGS, V1_FIGHTERS } from './v1_engine.js';
 import { audio } from './v1_audio.js';
 
 const combatScreen = document.getElementById('combat-screen');
@@ -13,8 +13,29 @@ const dockMil      = document.getElementById('dock-military');
 const dockBul      = document.getElementById('dock-bullethell');
 
 let activeMode = 'military';
+let selectedFighterId = 1;
 let soundOn = true;
 let alertTimer = null;
+
+function renderFighterStrip() {
+  const strip = document.getElementById('fighter-strip');
+  const label = document.getElementById('picked-weapon-label');
+  if (!strip) return;
+  strip.innerHTML = '';
+  V1_FIGHTERS.forEach(f => {
+    const b = document.createElement('button');
+    b.className = 'f-chip' + (f.id === selectedFighterId ? ' active' : '');
+    b.innerHTML = `<img src="${f.sprites.center}" alt="" /><span>${f.id}호기</span>`;
+    b.onclick = () => {
+      selectedFighterId = f.id;
+      renderFighterStrip();
+    };
+    strip.appendChild(b);
+  });
+  const cur = V1_FIGHTERS.find(f => f.id === selectedFighterId) || V1_FIGHTERS[0];
+  if (label) label.textContent = `⚔️ ${cur.name} — ${cur.weaponName}`;
+}
+renderFighterStrip();
 
 function showAlert(txt, danger = false) {
   topAlert.textContent = txt;
@@ -94,7 +115,7 @@ function launchMode(modeId) {
   dockBul.classList.toggle('active', modeId === 'bullethell');
   document.getElementById('hud-mode-tag').textContent =
     modeId === 'military' ? 'A · 밀리터리 SF' : (modeId === 'cyberpunk' ? 'B · 사이버펑크' : 'C · 초고속 탄막');
-  engine.start(modeId);
+  engine.start(modeId, selectedFighterId);
 }
 
 document.querySelectorAll('[data-launch]').forEach(btn => {

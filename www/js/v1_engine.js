@@ -106,9 +106,13 @@ export class V1ShowcaseEngine {
     const urls = [
       ...EXP_FRAMES,
       'assets/sprites/v11_turret_heavy.png',
+      'assets/sprites/v14_laser_cannon.png',
       'assets/sprites/pickup_shield_core.png',
       'assets/sprites/pickup_weapon_core.png',
       'assets/sprites/pickup_tactical_core.png',
+      'assets/vfx/field_water.png',
+      'assets/vfx/field_fire.png',
+      'assets/vfx/field_lightning.png',
       ...V1_FIGHTERS.flatMap(f => [f.sprites.center, f.sprites.left, f.sprites.right]),
       ...Object.values(MODE_CONFIGS).flatMap(m => [m.mapUrl, m.bossSprite]),
       ...ENEMY_POOL.map(e => e.sprite)
@@ -401,7 +405,7 @@ export class V1ShowcaseEngine {
         partsLeft: s.boss.parts ? s.boss.parts.filter(pt => pt.hp > 0).length : 0
       } : null,
       elem: {
-        active: this.elem.active,
+        active: this.elem.getActiveZoneElement(),
         overdrive: this.elem.overdriveTimer > 0,
         water:     { pct: Math.round(this.elem.mastery.water),     mk: this.elem.getMk('water') },
         fire:      { pct: Math.round(this.elem.mastery.fire),      mk: this.elem.getMk('fire') },
@@ -452,35 +456,35 @@ export class V1ShowcaseEngine {
     }
   }
 
-  // ★ 기체별 5종 고유 발사체 × 지형 원소 3종(물·불·번개) 고급 속성탄 발사!
+  // ★ 지형 내부에 있을 때만 해당 속성탄 발동 -> 벗어나면 즉시 각 기체의 원래 고유 발사체로 원복!
   fireWeapons() {
     const s = this.state;
     const p = s.player;
     const style = s.fighter.style;
-    const el = this.elem.active;
-    const elMeta = ELEMENTS[el];
-    const mk = this.elem.getMk(el);
+    const zoneEl = this.elem.getActiveZoneElement(); // null이면 지형 밖(기체 원래 총알!)
     const over = this.elem.overdriveTimer > 0;
+    const mk = zoneEl ? this.elem.getMk(zoneEl) : 1;
     const lanes = Math.min(5, 1 + s.weaponLv + (over ? 1 : 0));
     const dmgMult = (1 + (s.weaponLv - 1) * 0.16) * (1 + (mk - 1) * 0.18) * (over ? 1.35 : 1.0);
-    const chain = (el === 'lightning' || over) ? (1 + mk) : 0;
-    const cryo = (el === 'water' || over);
-    const burn = (el === 'fire' || over);
-    const col = over ? '#ffe878' : elMeta.primary;
+    const chain = (zoneEl === 'lightning' || over) ? (1 + mk) : (style === 'rail_lightning' ? 1 : 0);
+    const cryo = (zoneEl === 'water' || over);
+    const burn = (zoneEl === 'fire' || over);
+    // 지형 안에 있으면 속성색, 벗어나면 기체 본래 고유색!
+    const col = over ? '#ffe878' : (zoneEl ? ELEMENTS[zoneEl].primary : s.fighter.accent);
     p.muzzleFlash = 0.06;
 
     if (style === 'rail_lightning') {
       audio.play('railgun', { vol: 0.44, pitchMin: 0.94, pitchMax: 1.06, minGapMs: 110 });
       for (let i = 0; i < lanes; i++) {
         const ox = (i - (lanes - 1) / 2) * 15;
-        s.bullets.push({ x: p.x + ox, y: p.y - 30, vx: 0, vy: -980, dmg: 21 * dmgMult, col, w: 5.5, h: 32, pierce: 2, chain: Math.max(1, chain), cryo, burn, shape: 'rail' });
+        s.bullets.push({ x: p.x + ox, y: p.y - 30, vx: 0, vy: -980, dmg: 21 * dmgMult, col, w: 5.5, h: 32, pierce: 2, chain, cryo, burn, shape: zoneEl === 'water' ? 'crystal' : 'rail' });
       }
     } else if (style === 'gatling_rocket') {
       audio.play('gatling', { vol: 0.44, pitchMin: 0.90, pitchMax: 1.06, minGapMs: 75 });
       const count = lanes + 1;
       for (let i = 0; i < count; i++) {
         const ox = (i - (count - 1) / 2) * 9;
-        s.bullets.push({ x: p.x + ox, y: p.y - 26, vx: ox * 1.4, vy: -880, dmg: 14 * dmgMult, col, w: 4.2, h: 22, pierce: 0, chain, cryo, burn, shape: 'shell' });
+        s.bullets.push({ x: p.x + ox, y: p.y - 26, vx: ox * 1.4, vy: -880, dmg: 14 * dmgMult, col, w: 4.2, h: 22, pierce: 0, chain, cryo, burn, shape: zoneEl === 'water' ? 'crystal' : 'shell' });
       }
     } else if (style === 'cryo_helix') {
       audio.play('railgun', { vol: 0.38, pitchMin: 1.12, pitchMax: 1.24, minGapMs: 115 });
@@ -1046,13 +1050,16 @@ export class V1ShowcaseEngine {
         }
       }
 
-      // 3) 중앙 코어 열선 시즈 레이저 (버전 A & 버전 B 모두 발사!)
+      // 3) 보스 전용 레이저 건(v14_laser_cannon)에서 발사되는 보스 연동 열선 시즈 레이저!
       if ((s.mode === 'military' || s.mode === 'cyberpunk') && b.y >= b.targetY - 15) {
         b.laserCd -= eDt;
         if (b.laserCd <= 0) {
           b.laserCd = b.phase === 2 ? 2.8 : 3.8;
           const col = s.mode === 'military' ? '#ff5518' : '#ff28c8';
-          s.beams.push({ x: b.x, y: b.y + 16, tx: p.x, ty: this.H, warn: 1.05, active: 0.48, col, played: false });
+          const gx = b.x;
+          const gy = b.y + (b.h || b.size) * 0.25 + 16;
+          // 보스가 이동해도 레이저 건 총구에서 계속 붙어서 발사되도록 attachBoss: true + dxOff 저장!
+          s.beams.push({ x: gx, y: gy, tx: p.x, ty: this.H, dxOff: p.x - gx, warn: 1.05, active: 0.55, col, played: false, attachBoss: true });
         }
       }
 
@@ -1099,14 +1106,26 @@ export class V1ShowcaseEngine {
       if (em.life <= 0 || em.y > this.H + 30) s.eMissiles.splice(i, 1);
     }
 
-    // Beams
+    // ★ 보스 전용 레이저 건 실시간 연동 업데이트 (보스가 이동해도 레이저 건 끝에서 절대 떨어지지 않음!)
     for (let i = s.beams.length - 1; i >= 0; i--) {
       const bm = s.beams[i];
+      if (bm.attachBoss) {
+        if (!s.boss) { s.beams.splice(i, 1); continue; }
+        const b = s.boss;
+        bm.x = b.x;
+        bm.y = b.y + (b.h || b.size) * 0.25 + 16 - (b.recoilY || 0);
+        // 보스가 좌우 이동할 때 레이저도 레이저 건과 함께 자연스럽게 이동!
+        bm.tx = bm.x + (bm.dxOff || 0);
+      }
       if (bm.warn > 0) bm.warn -= eDt;
       else {
         if (!bm.played) { bm.played = true; audio.play('railgun', { vol: 0.85, pitchMin: 0.65, pitchMax: 0.74 }); s.trauma = 0.42; }
         bm.active -= eDt;
-        if (p.invuln <= 0 && s.empShieldTimer <= 0 && Math.abs(p.x - bm.tx) < 22) this.damagePlayer(20);
+        // 선분 거리 정밀 피격 판정
+        const ldx = bm.tx - bm.x, ldy = bm.ty - bm.y, len2 = ldx * ldx + ldy * ldy || 1;
+        const proj = Math.max(0, Math.min(1, ((p.x - bm.x) * ldx + (p.y - bm.y) * ldy) / len2));
+        const distToBeam = Math.hypot(p.x - (bm.x + ldx * proj), p.y - (bm.y + ldy * proj));
+        if (p.invuln <= 0 && s.empShieldTimer <= 0 && distToBeam < 20) this.damagePlayer(20);
         if (bm.active <= 0) s.beams.splice(i, 1);
       }
     }
@@ -1177,8 +1196,8 @@ export class V1ShowcaseEngine {
     }
     if (s.slowmoTimer > 0) { ctx.fillStyle = 'rgba(20, 90, 180, 0.24)'; ctx.fillRect(0, 0, W, H); }
 
-    // 1-B) ★ 100배 고급 바닥 지형 홀로그램 원소 스캔 필드 (물·불·번개)
-    this.elem.drawGroundFields(ctx);
+    // 1-B) ★ 100배 근사한 블렌더 512px 실사 바닥 원소 지형 (물·불·번개)
+    this.elem.drawGroundFields(ctx, url => this.img(url));
 
     // 2) Smoke
     for (const sm of s.smoke) {
@@ -1261,6 +1280,20 @@ export class V1ShowcaseEngine {
       if (obj.hitFlash > 0) ctx.filter = 'brightness(2.0)';
       if (bim) ctx.drawImage(bim, -bw / 2, -bh / 2, bw, bh);
       ctx.filter = 'none';
+
+      // ★ 보스 전방 중앙 전용 블렌더 3D 레이저 발사 건(v14_laser_cannon.png) 장착!
+      const lgImg = this.img('assets/sprites/v14_laser_cannon.png');
+      if (lgImg && (s.mode === 'military' || s.mode === 'cyberpunk')) {
+        ctx.save();
+        ctx.translate(0, bh * 0.25);
+        const aimBeam = s.beams.find(bm => bm.attachBoss);
+        if (aimBeam) {
+          const ang = Math.atan2(aimBeam.ty - aimBeam.y, aimBeam.tx - aimBeam.x) - Math.PI / 2;
+          ctx.rotate(Math.max(-0.55, Math.min(0.55, ang)));
+        }
+        ctx.drawImage(lgImg, -22, -16, 44, 44);
+        ctx.restore();
+      }
       ctx.restore();
     };
 
@@ -1322,27 +1355,27 @@ export class V1ShowcaseEngine {
           ctx.stroke();
         }
       } else {
-        ctx.strokeStyle = pb.col; ctx.shadowColor = pb.col; ctx.shadowBlur = 22; ctx.lineWidth = 14;
-        ctx.beginPath(); ctx.moveTo(pb.x1, pb.y1); ctx.lineTo(pb.x2, pb.y2); ctx.stroke();
-        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(pb.x1, pb.y1); ctx.lineTo(pb.x2, pb.y2); ctx.stroke();
+        // ★ 5호기 황금 궤도 레이저도 기수 총구에서 얇게 시작 -> 점차 두꺼워지는 콘 빔 연출!
+        this.drawTaperedBeam(ctx, pb.x1, pb.y1, pb.x2, pb.y2, pb.col, 3.0, 15.0);
       }
       // 정확한 직격 지점 백열 광점!
       ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(pb.x2, pb.y2, 9, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
 
-    // 5) Boss Beams & Tesla Lightning Arcs
+    // 5) ★ 보스 전용 레이저 건 점진 확장 콘 빔 (시작은 총구 크기에 맞게 얇고 -> 점차 두꺼워지는 실제 레이저!)
     for (const bm of s.beams) {
       ctx.save();
       if (bm.warn > 0) {
-        ctx.strokeStyle = bm.col; ctx.globalAlpha = 0.65; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+        // 총구 에너지 집속 차지 플레어 + 정밀 예고선
+        const chargeR = 6 + (1.05 - bm.warn) * 18;
+        const cg = ctx.createRadialGradient(bm.x, bm.y, 1, bm.x, bm.y, chargeR);
+        cg.addColorStop(0, '#ffffff'); cg.addColorStop(0.45, bm.col); cg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(bm.x, bm.y, chargeR, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = bm.col; ctx.globalAlpha = 0.7; ctx.lineWidth = 1.8; ctx.setLineDash([7, 6]);
         ctx.beginPath(); ctx.moveTo(bm.x, bm.y); ctx.lineTo(bm.tx, bm.ty); ctx.stroke();
       } else {
-        ctx.strokeStyle = bm.col; ctx.shadowColor = bm.col; ctx.shadowBlur = 22; ctx.lineWidth = 22;
-        ctx.beginPath(); ctx.moveTo(bm.x, bm.y); ctx.lineTo(bm.tx, bm.ty); ctx.stroke();
-        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 7;
-        ctx.beginPath(); ctx.moveTo(bm.x, bm.y); ctx.lineTo(bm.tx, bm.ty); ctx.stroke();
+        this.drawTaperedBeam(ctx, bm.x, bm.y, bm.tx, bm.ty, bm.col, 4.0, 26.0);
       }
       ctx.restore();
     }
@@ -1465,6 +1498,42 @@ export class V1ShowcaseEngine {
     if (s.flashAlpha > 0) {
       ctx.fillStyle = s.flashColor; ctx.globalAlpha = s.flashAlpha; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
     }
+    ctx.restore();
+  }
+
+  // ★ 레이저 건에서 얇게 시작해 점차 두꺼워지는 실제 광학 콘 빔 렌더링!
+  drawTaperedBeam(ctx, x1, y1, x2, y2, col, startW = 4, endW = 24) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    // 시작점(총구)에서 165px 구간에 걸쳐 얇은 빔이 점차 최대 두께로 확장!
+    const tExpand = Math.min(1, 165 / len);
+    const mx = x1 + dx * tExpand, my = y1 + dy * tExpand;
+
+    const poly = (w0, w1, fill, blur) => {
+      ctx.save();
+      ctx.fillStyle = fill;
+      if (blur) { ctx.shadowColor = col; ctx.shadowBlur = blur; }
+      ctx.beginPath();
+      ctx.moveTo(x1 + nx * w0 * 0.5, y1 + ny * w0 * 0.5);
+      ctx.lineTo(mx + nx * w1 * 0.5, my + ny * w1 * 0.5);
+      ctx.lineTo(x2 + nx * w1 * 0.5, y2 + ny * w1 * 0.5);
+      ctx.lineTo(x2 - nx * w1 * 0.5, y2 - ny * w1 * 0.5);
+      ctx.lineTo(mx - nx * w1 * 0.5, my - ny * w1 * 0.5);
+      ctx.lineTo(x1 - nx * w0 * 0.5, y1 - ny * w0 * 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    poly(startW * 1.4, endW, col, 22);
+    poly(startW * 0.6, endW * 0.38, '#ffffff', 8);
+    // 레이저 건 총구 광학 렌즈 플레어
+    const mg = ctx.createRadialGradient(x1, y1, 1, x1, y1, startW * 3.8);
+    mg.addColorStop(0, '#ffffff'); mg.addColorStop(0.45, col); mg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(x1, y1, startW * 3.8, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
 }

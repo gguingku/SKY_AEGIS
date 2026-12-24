@@ -69,11 +69,11 @@ jobs:
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -s "$APK" && test -s "$AAB"
           mkdir -p handoff
-          cp "$APK" handoff/SKY_AEGIS_v1.3.0_Preview.apk
-          cp "$AAB" handoff/SKY_AEGIS_v1.3.0_PlayStore.aab
+          cp "$APK" handoff/SKY_AEGIS_v1.4.0_Preview.apk
+          cp "$AAB" handoff/SKY_AEGIS_v1.4.0_PlayStore.aab
           (cd handoff && sha256sum *.apk *.aab > SHA256SUMS.txt)
       - name: Publish Draft Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.3.0-${GITHUB_RUN_ID}" handoff/* --target "$GITHUB_SHA" --draft --prerelease --title "SKY AEGIS v1.3.0 (전술카드 삭제 · 100배 고급 지형 원소 공명[물·불·번개] · 블렌더 3D 보급 캡슐)" --notes "SKY AEGIS v1.3.0: 전술카드 팝업 완전 삭제, 블렌더 3D PBR 에너지 코어 보급 캡슐 3종(실드/화기과충전/전술충전 + 회전 홀로그램 링 + 자기장 흡인), 100배 고급 바닥 지형 원소 공명(물·불·번개 육각 전술 스캔 필드 + 3가닥 나선형 플라즈마 흡수 스트림 + 속성탄 + 교차폭발 3종 + 솔라 오버드라이브)."
+          gh release create "v1.4.0-${GITHUB_RUN_ID}" handoff/* --target "$GITHUB_SHA" --draft --prerelease --title "SKY AEGIS v1.4.0 (보스 전용 레이저 건 · 점진 확장 콘 빔 · 블렌더 실사 원소 지형)" --notes "SKY AEGIS v1.4.0: 블렌더 3D 보스 전용 레이저 건(이동 시에도 총구 실시간 연동 · 얇게 시작해 점차 두꺼워지는 광학 콘 빔), 지형 내부에서만 속성탄 발동 및 이탈 시 기체 원래 고유탄 즉시 원복, 블렌더 512px 실사 원소 지형(수변 커스틱스+파문/눈꽃 · 용암 균열+불똥 · 고압 플라즈마+지상 번개 아크)."

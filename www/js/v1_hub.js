@@ -6,7 +6,6 @@ import { V1ShowcaseEngine, MODE_CONFIGS, V1_FIGHTERS } from './v1_engine.js';
 import { audio } from './v1_audio.js';
 
 const combatScreen = document.getElementById('combat-screen');
-const draftModal   = document.getElementById('draft-modal');
 const resultModal  = document.getElementById('result-modal');
 const topAlert     = document.getElementById('top-alert');
 const dockMil      = document.getElementById('dock-military');
@@ -80,22 +79,15 @@ const engine = new V1ShowcaseEngine(document.getElementById('v1-canvas'), {
       hy.classList.toggle('ready', h.hyperPct >= 100);
       hy.querySelector('span').textContent = h.hyperPct >= 100 ? 'OVERDRIVE!' : `${h.hyperPct}%`;
     }
-  },
-  onCyberDraft(cards) {
-    const list = document.getElementById('draft-list');
-    list.innerHTML = '';
-    cards.forEach(c => {
-      const btn = document.createElement('button');
-      btn.className = 'draft-card';
-      btn.innerHTML = `<h3>${c.icon} ${c.title}</h3><p>${c.desc}</p>`;
-      btn.onclick = () => {
-        draftModal.classList.remove('open');
-        engine.applyCyberCard(c.id);
-        showAlert(`⚡ 전술 적용: ${c.title}`, false);
-      };
-      list.appendChild(btn);
-    });
-    draftModal.classList.add('open');
+    if (h.elem) {
+      ['water', 'fire', 'lightning'].forEach(k => {
+        const elCell = document.getElementById(`el-${k}`);
+        if (!elCell) return;
+        elCell.classList.toggle('active', h.elem.active === k || h.elem.overdrive);
+        document.getElementById(`el-${k}-mk`).textContent = `MK.${h.elem[k].mk}`;
+        document.getElementById(`el-${k}-bar`).style.width = `${h.elem[k].pct}%`;
+      });
+    }
   },
   onFinish({ victory, mode, score }) {
     document.getElementById('res-title').textContent = victory ? '🏆 작전 완수 · 거대 보스 격파!' : '⚠️ 기체 귀환';
@@ -109,7 +101,6 @@ engine.preload();
 function launchMode(modeId) {
   activeMode = modeId;
   resultModal.classList.remove('open');
-  draftModal.classList.remove('open');
   combatScreen.classList.add('open');
   dockMil.classList.toggle('active', modeId === 'military');
   dockBul.classList.toggle('active', modeId === 'bullethell');
@@ -131,7 +122,6 @@ document.getElementById('btn-sound').onclick = e => {
 document.getElementById('btn-exit').onclick = () => {
   engine.stop();
   combatScreen.classList.remove('open');
-  draftModal.classList.remove('open');
   resultModal.classList.remove('open');
 };
 

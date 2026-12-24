@@ -100,6 +100,15 @@ html, body {
 }
 .hp-track { flex: 1; height: 8px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; }
 #hp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #28e88a, #68ffbe); transition: width 0.12s; }
+.elem-hud-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.el-pill {
+  background: rgba(6, 14, 24, 0.78); border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 8px; padding: 3px 6px; font-size: 9.5px; font-weight: 900;
+  display: flex; flex-direction: column; gap: 2px; opacity: 0.62; transition: all 0.2s;
+}
+.el-pill.active { opacity: 1; border-color: currentColor; box-shadow: 0 0 10px currentColor; }
+.el-bar { height: 3px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; }
+.el-bar > div { height: 100%; width: 0%; transition: width 0.12s; }
 
 #boss-bar-wrap {
   display: none; background: rgba(18, 4, 8, 0.85); border: 1px solid rgba(255, 70, 70, 0.55);

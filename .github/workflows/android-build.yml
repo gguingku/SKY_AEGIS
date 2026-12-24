@@ -32,6 +32,7 @@ jobs:
           node --check www/js/combat.js
           node --check www/js/app.js
           node --check www/js/v1_audio.js
+          node --check www/js/v1_elemental.js
           node --check www/js/v1_engine.js
           node --check www/js/v1_hub.js
           node --input-type=module -e "import fs from 'fs'; import {FIGHTERS,ENEMIES,COMMON_BOSSES,REGIONS_13} from './www/js/data.js'; import {isRestrictedLocation} from './www/js/security.js'; const urls=[...FIGHTERS.flatMap(f=>[f.showroom,f.sprites.center,f.sprites.left,f.sprites.right]),...ENEMIES.map(e=>e.sprite),...COMMON_BOSSES.flatMap(b=>[b.sprite,b.pillarSprite]),...REGIONS_13.map(r=>r.bossSprite),'assets/hangar/overlay_radar_holo_ring.png','assets/hangar/overlay_weapon_bracket.png']; const m=urls.filter(u=>!fs.existsSync('./www/'+u)); if(m.length) throw new Error('Missing: '+m); if(!isRestrictedLocation(39.0392,125.7625).restricted) throw new Error('NK block failed'); if(isRestrictedLocation(37.8813,127.7298).restricted) throw new Error('Chuncheon must be open!'); if(isRestrictedLocation(38.2070,128.5918).restricted) throw new Error('Sokcho must be open!'); console.log('PASS: v0.3 QA verified!');"
@@ -68,11 +69,11 @@ jobs:
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -s "$APK" && test -s "$AAB"
           mkdir -p handoff
-          cp "$APK" handoff/SKY_AEGIS_v1.2.0_Preview.apk
-          cp "$AAB" handoff/SKY_AEGIS_v1.2.0_PlayStore.aab
+          cp "$APK" handoff/SKY_AEGIS_v1.3.0_Preview.apk
+          cp "$AAB" handoff/SKY_AEGIS_v1.3.0_PlayStore.aab
           (cd handoff && sha256sum *.apk *.aab > SHA256SUMS.txt)
       - name: Publish Draft Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.2.0-${GITHUB_RUN_ID}" handoff/* --target "$GITHUB_SHA" --draft --prerelease --title "SKY AEGIS v1.2.0 (A+B 무기·카드 융합 · 실루엣 동일 그림자 · 정밀 직격 판정 · 보스 5종 패턴)" --notes "SKY AEGIS v1.2.0: 버전 A에 버전 B 레일건·낙뢰·3택1 전술 카드 융합, 기체 5종별 고유 발사체(레일건/소이발칸/빙결헬릭스빔/유도플라즈마창/황금궤도직격레이저), 알파 실루엣 100% 동일 그림자, 폭탄/미사일/레이저 정밀 장갑 직격 판정, 초거대 보스 5종 복합 패턴(포탑4기 개별사격·VLS 연기 미사일·중앙 열선 레이저·교차 탄막·2페이즈 폭주)."
+          gh release create "v1.3.0-${GITHUB_RUN_ID}" handoff/* --target "$GITHUB_SHA" --draft --prerelease --title "SKY AEGIS v1.3.0 (전술카드 삭제 · 100배 고급 지형 원소 공명[물·불·번개] · 블렌더 3D 보급 캡슐)" --notes "SKY AEGIS v1.3.0: 전술카드 팝업 완전 삭제, 블렌더 3D PBR 에너지 코어 보급 캡슐 3종(실드/화기과충전/전술충전 + 회전 홀로그램 링 + 자기장 흡인), 100배 고급 바닥 지형 원소 공명(물·불·번개 육각 전술 스캔 필드 + 3가닥 나선형 플라즈마 흡수 스트림 + 속성탄 + 교차폭발 3종 + 솔라 오버드라이브)."

@@ -12,8 +12,8 @@
     <div id="hub-screen">
       <div class="hub-head">
         <div>
-          <div class="hub-title">SKY AEGIS v1.2</div>
-          <div class="hub-sub">기체별 5종 고유 무기 선택 · A+B 융합 · 실루엣 그림자 · 정밀 직격</div>
+          <div class="hub-title">SKY AEGIS v1.3</div>
+          <div class="hub-sub">고급 지형 원소 흡수(물·불·번개) · 3D 에너지 코어 캡슐 · 정밀 직격</div>
         </div>
         <button id="btn-sound" class="pill">🔊 사운드 ON</button>
       </div>
@@ -28,10 +28,10 @@
       <div class="ver-card mil">
         <img class="ver-thumb" src="assets/sprites/boss_v1_military.png" alt="버전 A 보스" />
         <div class="ver-info">
-          <span class="ver-badge">VERSION A · v1.2 메인 (A+B 융합)</span>
+          <span class="ver-badge">VERSION A · v1.3 지형 원소 공명</span>
           <div class="ver-name">시네마틱 밀리터리 SF</div>
-          <div class="ver-desc">B의 레일건/낙뢰 + 3택1 전술 카드 융합 · 실루엣 동일 그림자 · 정밀 직격 폭탄/레이저 · 초거대 보스 5종 복합 패턴</div>
-          <button class="play-btn" data-launch="military">🚀 버전 A (v1.2) 출격 테스트</button>
+          <div class="ver-desc">바닥 지형 원소 흡수(물·불·번개) 속성탄 & 교차 폭발 · 3D 에너지 코어 캡슐 · 실루엣 그림자 · 초거대 보스 5종 패턴</div>
+          <button class="play-btn" data-launch="military">🚀 버전 A (v1.3) 출격 테스트</button>
         </div>
       </div>
 
@@ -75,6 +75,21 @@
           <span style="font-size:10px;font-weight:900;color:#4dff99;">HP</span>
           <div class="hp-track"><div id="hp-fill"></div></div>
         </div>
+        <!-- 고급 글래스모픽 3-원소 공명 미니 게이지 (물 · 불 · 번개) -->
+        <div class="elem-hud-row">
+          <div id="el-water" class="el-pill" style="color:#38e8ff;">
+            🌊 <span id="el-water-mk">MK.1</span>
+            <div class="el-bar"><div id="el-water-bar" style="background:#38e8ff;"></div></div>
+          </div>
+          <div id="el-fire" class="el-pill" style="color:#ff7a30;">
+            🔥 <span id="el-fire-mk">MK.1</span>
+            <div class="el-bar"><div id="el-fire-bar" style="background:#ff7a30;"></div></div>
+          </div>
+          <div id="el-lightning" class="el-pill" style="color:#ffd24c;">
+            ⚡ <span id="el-lightning-mk">MK.1</span>
+            <div class="el-bar"><div id="el-lightning-bar" style="background:#ffd24c;"></div></div>
+          </div>
+        </div>
         <div id="boss-bar-wrap">
           <div id="boss-bar-name">BOSS</div>
           <div class="boss-track"><div id="boss-bar-fill"></div></div>
@@ -95,13 +110,6 @@
         <button id="btn-slowmo" class="skill-btn ready cyan"><b>⏱️ 불릿 타임</b><span>100%</span></button>
         <button id="btn-hyper" class="skill-btn crimson"><b>🔥 하이퍼</b><span>0%</span></button>
       </div>
-    </div>
-
-    <!-- 버전 B 전용: 실시간 로그라이트 전술 카드 3택1 모달 -->
-    <div id="draft-modal" class="modal">
-      <div class="modal-title">⚡ 전술 업그레이드 선택 (3택1)</div>
-      <div class="modal-sub">원하는 전술 모듈을 선택해 즉시 기체를 강화하세요!</div>
-      <div id="draft-list" style="width:100%;display:flex;flex-direction:column;gap:10px;"></div>
     </div>
 
     <!-- 전투 결과 모달 -->

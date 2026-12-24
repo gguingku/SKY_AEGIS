@@ -10,6 +10,7 @@
 // ============================================================================
 
 import { audio } from './v1_audio.js';
+import { LuxuryElementalSystem, ELEMENTS } from './v1_elemental.js';
 
 const EXP_FRAMES = Array.from({ length: 8 }, (_, i) => `assets/vfx/fx_exp_${i}.png`);
 
@@ -68,14 +69,7 @@ export const MODE_CONFIGS = {
   }
 };
 
-export const CYBER_CARDS = [
-  { id: 'chain',    icon: '⚡', title: '테슬라 연쇄 낙뢰 +2', desc: '주포 적중 시 주변 적 2기에게 추가 고압 천둥 낙뢰 방전' },
-  { id: 'rail',     icon: '🔫', title: '주포 탄수·관통 확장 +1', desc: '모든 기체 주포 발사체 수 +1 및 장갑 관통 위력 +30%' },
-  { id: 'drones',   icon: '🛸', title: '전술 공격 드론 +2', desc: '기체 양옆에서 자동 조준 사격하는 호위 드론 배치' },
-  { id: 'overclk',  icon: '🔋', title: '화기 오버클럭 +28%', desc: '모든 무기 연사 속도 28% 가속 및 필살기 충전 가속' },
-  { id: 'cryo',     icon: '❄️', title: '크라이오 빙결 펄스', desc: '적 이동·탄속 32% 둔화 + 기체 실드 즉시 +45 회복' },
-  { id: 'orbital',  icon: '☄️', title: '연쇄 화약 유폭 코어', desc: '적 격추 시 주변 120px 연쇄 화염구 폭발 발생' }
-];
+// (전술카드 시스템 삭제 — 전투 흐름 끊김 없는 지형 원소 공명 + 3D 코어 캡슐 자동 성장!)
 
 const ENEMY_POOL = [
   { sprite: 'assets/sprites/enemy_01.png', hp: 40,  spd: 145, sz: 50, score: 150, fire: 1.65, role: 'dart' },
@@ -93,6 +87,7 @@ export class V1ShowcaseEngine {
     this.cb = callbacks || {};
     this.images = new Map();
     this.shadows = new Map(); // ★ 형체와 100% 동일한 알파 실루엣 그림자 캐시!
+    this.elem = new LuxuryElementalSystem(); // ★ 100배 고급 지형 원소 공명 시스템 (물·불·번개)
     this.running = false;
     this.paused = false;
     this.rafId = null;
@@ -111,6 +106,9 @@ export class V1ShowcaseEngine {
     const urls = [
       ...EXP_FRAMES,
       'assets/sprites/v11_turret_heavy.png',
+      'assets/sprites/pickup_shield_core.png',
+      'assets/sprites/pickup_weapon_core.png',
+      'assets/sprites/pickup_tactical_core.png',
       ...V1_FIGHTERS.flatMap(f => [f.sprites.center, f.sprites.left, f.sprites.right]),
       ...Object.values(MODE_CONFIGS).flatMap(m => [m.mapUrl, m.bossSprite]),
       ...ENEMY_POOL.map(e => e.sprite)
@@ -189,6 +187,10 @@ export class V1ShowcaseEngine {
     this.paused = false;
     this.dragging = false;
 
+    this.elem.reset();
+    this.elem.spawnField(this.W, this.H * 0.28);
+    this.elem.spawnField(this.W, this.H * 0.66);
+
     this.state = {
       mode: modeId,
       cfg,
@@ -209,9 +211,7 @@ export class V1ShowcaseEngine {
       spawnCd: 0.4,
       skills: { nuke: 100, emp: 100, barrage: 100 },
       empShieldTimer: 0,
-      // ★ 버전 A + B 융합: 버전 A에서도 웨이브마다 전술 업그레이드 카드 3택1 발동!
-      cyberDraftNext: 15,
-      cyberMods: { chain: fighter.style === 'rail_lightning' ? 2 : 1, railLanes: 2, drones: 0, fireMult: 1.0, cryoSlow: 1.0, chainBoom: false },
+      weaponLv: 1, // 화기 과충전 3D 캡슐 획득 시 1 -> 4단계 실시간 강화!
       grazeCount: 0, combo: 1, comboTimer: 0,
       slowmoTimer: 0, slowmoEnergy: 100, hyperGauge: 0, hyperTimer: 0,
       player: {
@@ -307,19 +307,7 @@ export class V1ShowcaseEngine {
     }
   }
 
-  applyCyberCard(cardId) {
-    const s = this.state;
-    if (!s) return;
-    const m = s.cyberMods;
-    if (cardId === 'chain') m.chain += 2;
-    else if (cardId === 'rail') m.railLanes = Math.min(5, m.railLanes + 1);
-    else if (cardId === 'drones') m.drones = Math.min(4, m.drones + 2);
-    else if (cardId === 'overclk') m.fireMult *= 1.28;
-    else if (cardId === 'cryo') { m.cryoSlow = 0.68; s.player.hp = Math.min(s.player.maxHp, s.player.hp + 45); }
-    else if (cardId === 'orbital') m.chainBoom = true;
-    audio.play('railgun', { vol: 0.75 });
-    this.setPaused(false);
-  }
+  // (전술카드 삭제 완료 — 3D 캡슐과 지형 공명으로 끊김 없이 성장)
 
   triggerSlowmo() {
     const s = this.state;
@@ -411,7 +399,14 @@ export class V1ShowcaseEngine {
         name: s.boss.name,
         hpPct: Math.max(0, s.boss.hp / s.boss.maxHp),
         partsLeft: s.boss.parts ? s.boss.parts.filter(pt => pt.hp > 0).length : 0
-      } : null
+      } : null,
+      elem: {
+        active: this.elem.active,
+        overdrive: this.elem.overdriveTimer > 0,
+        water:     { pct: Math.round(this.elem.mastery.water),     mk: this.elem.getMk('water') },
+        fire:      { pct: Math.round(this.elem.mastery.fire),      mk: this.elem.getMk('fire') },
+        lightning: { pct: Math.round(this.elem.mastery.lightning), mk: this.elem.getMk('lightning') }
+      }
     };
   }
 
@@ -457,65 +452,59 @@ export class V1ShowcaseEngine {
     }
   }
 
-  // ★ 기체별 5종 색다른 발사체 + 버전 B 레일건/낙뢰 시스템 융합 + 정밀 직격 레이저!
+  // ★ 기체별 5종 고유 발사체 × 지형 원소 3종(물·불·번개) 고급 속성탄 발사!
   fireWeapons() {
     const s = this.state;
     const p = s.player;
     const style = s.fighter.style;
-    const lanes = s.cyberMods.railLanes;
-    const chain = s.cyberMods.chain;
+    const el = this.elem.active;
+    const elMeta = ELEMENTS[el];
+    const mk = this.elem.getMk(el);
+    const over = this.elem.overdriveTimer > 0;
+    const lanes = Math.min(5, 1 + s.weaponLv + (over ? 1 : 0));
+    const dmgMult = (1 + (s.weaponLv - 1) * 0.16) * (1 + (mk - 1) * 0.18) * (over ? 1.35 : 1.0);
+    const chain = (el === 'lightning' || over) ? (1 + mk) : 0;
+    const cryo = (el === 'water' || over);
+    const burn = (el === 'fire' || over);
+    const col = over ? '#ffe878' : elMeta.primary;
     p.muzzleFlash = 0.06;
 
-    // 기체 양옆 전술 호위 드론 사격
-    for (let d = 0; d < s.cyberMods.drones; d++) {
-      const side = d % 2 === 0 ? -1 : 1;
-      const dist = 34 + Math.floor(d / 2) * 18;
-      s.bullets.push({ x: p.x + side * dist, y: p.y - 10, vx: side * 12, vy: -880, dmg: 14, col: '#ff52d8', w: 4, h: 18, pierce: 0, chain: 0, shape: 'bolt' });
-    }
-
     if (style === 'rail_lightning') {
-      // 1호기: 고압 시안 관통 레일건 + 테슬라 낙뢰 (버전 B 시스템!)
       audio.play('railgun', { vol: 0.44, pitchMin: 0.94, pitchMax: 1.06, minGapMs: 110 });
       for (let i = 0; i < lanes; i++) {
-        const ox = (i - (lanes - 1) / 2) * 16;
-        s.bullets.push({ x: p.x + ox, y: p.y - 30, vx: 0, vy: -980, dmg: 22, col: '#38f0ff', w: 5.5, h: 32, pierce: 2, chain, shape: 'rail' });
+        const ox = (i - (lanes - 1) / 2) * 15;
+        s.bullets.push({ x: p.x + ox, y: p.y - 30, vx: 0, vy: -980, dmg: 21 * dmgMult, col, w: 5.5, h: 32, pierce: 2, chain: Math.max(1, chain), cryo, burn, shape: 'rail' });
       }
     } else if (style === 'gatling_rocket') {
-      // 2호기: 30mm 소이 개틀링 + 직격 화염 로켓
       audio.play('gatling', { vol: 0.44, pitchMin: 0.90, pitchMax: 1.06, minGapMs: 75 });
-      const count = lanes + 2;
+      const count = lanes + 1;
       for (let i = 0; i < count; i++) {
         const ox = (i - (count - 1) / 2) * 9;
-        s.bullets.push({ x: p.x + ox, y: p.y - 26, vx: ox * 1.4, vy: -880, dmg: 15, col: '#ff9b38', w: 4, h: 22, pierce: 0, chain: chain > 1 ? 1 : 0, shape: 'shell' });
+        s.bullets.push({ x: p.x + ox, y: p.y - 26, vx: ox * 1.4, vy: -880, dmg: 14 * dmgMult, col, w: 4.2, h: 22, pierce: 0, chain, cryo, burn, shape: 'shell' });
       }
     } else if (style === 'cryo_helix') {
-      // 3호기: 빙결 이중 나선 헬릭스 관통 빔 (기수 -> 정확한 적/보스 표면 직격!) + 크라이오 확산탄
       audio.play('railgun', { vol: 0.38, pitchMin: 1.12, pitchMax: 1.24, minGapMs: 115 });
       const fan = lanes + 2;
       for (let i = 0; i < fan; i++) {
         const a = -Math.PI / 2 + (i - (fan - 1) / 2) * 0.12;
-        s.bullets.push({ x: p.x, y: p.y - 26, vx: Math.cos(a) * 820, vy: Math.sin(a) * 820, dmg: 13, col: '#7ce8ff', w: 5, h: 16, pierce: 1, chain: 0, cryo: true, shape: 'crystal' });
+        s.bullets.push({ x: p.x, y: p.y - 26, vx: Math.cos(a) * 820, vy: Math.sin(a) * 820, dmg: 12 * dmgMult, col, w: 5, h: 16, pierce: 1, chain, cryo: true, burn, shape: 'crystal' });
       }
-      // 정밀 직격 빙결 헬릭스 빔 (정면 가장 가까운 적/보스 표면에 정확히 꽂힘!)
       const hitPt = this.findForwardBeamImpact(p.x, p.y - 32);
-      s.playerBeams.push({ x1: p.x, y1: p.y - 32, x2: hitPt.x, y2: hitPt.y, col: '#56f0ff', kind: 'helix', life: 0.14 });
-      this.applyBeamHit(hitPt, 24, '#7ce8ff');
+      s.playerBeams.push({ x1: p.x, y1: p.y - 32, x2: hitPt.x, y2: hitPt.y, col, kind: 'helix', life: 0.14 });
+      this.applyBeamHit(hitPt, 24 * dmgMult, col);
     } else if (style === 'stealth_lance') {
-      // 4호기: 보라색 유도 플라즈마 창 (곡선 유도 + 네온 잔상)
       audio.play('railgun', { vol: 0.40, pitchMin: 1.04, pitchMax: 1.18, minGapMs: 100 });
-      const cnt = lanes + 1;
-      for (let i = 0; i < cnt; i++) {
-        const ox = (i - (cnt - 1) / 2) * 18;
-        s.bullets.push({ x: p.x + ox, y: p.y - 24, vx: ox * 7, vy: -640, dmg: 20, col: '#d278ff', w: 5.5, h: 24, pierce: 0, chain, homing: true, shape: 'lance' });
+      for (let i = 0; i < lanes + 1; i++) {
+        const ox = (i - lanes / 2) * 18;
+        s.bullets.push({ x: p.x + ox, y: p.y - 24, vx: ox * 7, vy: -650, dmg: 19 * dmgMult, col, w: 5.5, h: 24, pierce: 0, chain, cryo, burn, homing: true, shape: 'lance' });
       }
     } else {
-      // 5호기: 황금 궤도 직격 레이저 (기수 끝 -> 적/보스 장갑 표면 정확히 직격 + 스파크!) + 측면 포탄
       audio.play('railgun', { vol: 0.46, pitchMin: 0.82, pitchMax: 0.92, minGapMs: 100 });
       const hitPt = this.findForwardBeamImpact(p.x, p.y - 34);
-      s.playerBeams.push({ x1: p.x, y1: p.y - 34, x2: hitPt.x, y2: hitPt.y, col: '#ffe066', kind: 'solar', life: 0.16 });
-      this.applyBeamHit(hitPt, 38 + lanes * 6, '#ffe066');
+      s.playerBeams.push({ x1: p.x, y1: p.y - 34, x2: hitPt.x, y2: hitPt.y, col, kind: 'solar', life: 0.16 });
+      this.applyBeamHit(hitPt, 38 * dmgMult, col);
       [-20, 20].forEach(ox => {
-        s.bullets.push({ x: p.x + ox, y: p.y - 22, vx: 0, vy: -900, dmg: 14, col: '#ffe888', w: 4, h: 22, pierce: 1, chain: 0, shape: 'bolt' });
+        s.bullets.push({ x: p.x + ox, y: p.y - 22, vx: 0, vy: -900, dmg: 13 * dmgMult, col, w: 4, h: 22, pierce: 1, chain, cryo, burn, shape: 'bolt' });
       });
     }
   }
@@ -645,8 +634,44 @@ export class V1ShowcaseEngine {
     const dx = p.tx - p.x; p.dx = dx;
     p.x += dx * Math.min(1, dt * 17); p.y += (p.ty - p.y) * Math.min(1, dt * 17);
 
+    // ★ 100배 고급 지형 원소 공명 업데이트 (물·불·번개 흡수 · 원소 교차 폭발 3종 · 솔라 오버드라이브)
+    this.elem.update(
+      dt, this.W, this.H, p,
+      rx => {
+        audio.play(rx.id === 'superconduct' ? 'thunder' : 'exp_big', { vol: 0.85, minGapMs: 80 });
+        s.trauma = Math.min(1, s.trauma + 0.52);
+        this.triggerHitstop(0.055);
+        s.flashAlpha = 0.35; s.flashColor = rx.col;
+        this.cb.onAlert && this.cb.onAlert(rx.label, true);
+        if (rx.id === 'superconduct') {
+          for (const e of s.enemies) {
+            e.hp -= 140; e.slowTimer = 3.0;
+            this.spawnArc(p.x, p.y - 16, e.x, e.y, '#6cf4ff', 2.8, 1);
+          }
+          if (s.boss) { this.spawnArc(p.x, p.y - 16, s.boss.x, s.boss.y, '#6cf4ff', 3.4, 1); this.hitBoss(240, true, s.boss.x, s.boss.y); }
+        } else if (rx.id === 'overload') {
+          audio.play('missile', { vol: 0.72, minGapMs: 80 });
+          for (let k = 0; k < 8; k++) {
+            const a = -Math.PI / 2 + (k - 3.5) * 0.25;
+            s.missiles.push({ x: p.x, y: p.y - 12, vx: Math.cos(a) * 320, vy: Math.sin(a) * 320, life: 3.2, trail: [] });
+          }
+        } else {
+          s.eBullets = s.eBullets.filter(eb => Math.hypot(eb.x - p.x, eb.y - p.y) > 250);
+          for (const e of s.enemies) { e.hp -= 120; this.spawnExplosion(e.x, e.y, 70, false); }
+          if (s.boss) { this.spawnExplosion(s.boss.x, s.boss.y, 120, true); this.hitBoss(210, true, s.boss.x, s.boss.y); }
+        }
+      },
+      () => {
+        audio.play('nuke', { vol: 0.88, minGapMs: 100 });
+        s.flashAlpha = 0.65; s.flashColor = '#ffe878';
+        s.trauma = 0.78; this.triggerHitstop(0.065);
+        s.eBullets = [];
+        this.cb.onAlert && this.cb.onAlert('☀️ 3-원소 공명 완충! 솔라 이지스 오버드라이브 각성!', true);
+      }
+    );
+
     if (s.mode === 'military') {
-      const chg = s.cyberMods.fireMult;
+      const chg = 1 + (s.weaponLv - 1) * 0.12;
       s.skills.nuke    = Math.min(100, s.skills.nuke + dt * 3.8 * chg);
       s.skills.emp     = Math.min(100, s.skills.emp + dt * 6.5 * chg);
       s.skills.barrage = Math.min(100, s.skills.barrage + dt * 5.8 * chg);
@@ -655,7 +680,7 @@ export class V1ShowcaseEngine {
     p.fireCd -= dt;
     const baseCd = s.fighter.style === 'solar_beam' ? 0.14 : (s.fighter.style === 'rail_lightning' ? 0.165 : 0.115);
     if (p.fireCd <= 0) {
-      p.fireCd = baseCd / s.cyberMods.fireMult;
+      p.fireCd = baseCd / (this.elem.overdriveTimer > 0 ? 1.32 : 1.0);
       this.fireWeapons();
     }
 
@@ -797,12 +822,13 @@ export class V1ShowcaseEngine {
       if (hit || m.life <= 0) s.missiles.splice(i, 1);
     }
 
-    // Enemies update
-    const slowFac = s.cyberMods.cryoSlow;
+    // Enemies update (빙결 속성 둔화 반영!)
     for (let i = s.enemies.length - 1; i >= 0; i--) {
       const e = s.enemies[i];
       e.age += eDt;
       if (e.hitFlash > 0) e.hitFlash -= dt;
+      if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
+      const slowFac = e.slowTimer > 0 ? 0.48 : 1.0;
       if (e.recoilY > 0) e.recoilY = Math.max(0, e.recoilY - dt * 28);
 
       if (e.tactic === 'flank') {
@@ -839,9 +865,11 @@ export class V1ShowcaseEngine {
         const b = s.bullets[bi];
         if (Math.hypot(b.x - e.x, b.y - e.y) < e.spec.sz * 0.38) {
           e.hp -= b.dmg; e.hitFlash = 0.06; e.recoilY = Math.min(5, (e.recoilY || 0) + 2.5);
+          if (b.cryo) e.slowTimer = 2.6;
+          if (b.burn && Math.random() < 0.35) this.spawnExplosion(b.x, b.y, 44, false);
           for (let sk = 0; sk < 3; sk++) {
             const sa = Math.PI * 0.5 + (Math.random() - 0.5) * 1.6;
-            s.sparks.push({ x: b.x, y: b.y, vx: Math.cos(sa) * (90 + Math.random() * 110), vy: Math.sin(sa) * (70 + Math.random() * 90), col: sk === 0 ? '#ffffff' : '#ffcf56', life: 0.18 });
+            s.sparks.push({ x: b.x, y: b.y, vx: Math.cos(sa) * (90 + Math.random() * 110), vy: Math.sin(sa) * (70 + Math.random() * 90), col: sk === 0 ? '#ffffff' : b.col, life: 0.18 });
           }
           if (b.chain && b.chain > 0) {
             audio.play('thunder', { vol: 0.42, pitchMin: 0.9, pitchMax: 1.15, minGapMs: 140 });
@@ -873,33 +901,45 @@ export class V1ShowcaseEngine {
           s.skills.nuke = Math.min(100, s.skills.nuke + 3);
           s.skills.barrage = Math.min(100, s.skills.barrage + 4);
         } else if (s.mode === 'bullethell') s.hyperGauge = Math.min(100, s.hyperGauge + 2.5);
-        if (s.cyberMods.chainBoom) {
-          for (const oe of s.enemies) if (oe !== e && Math.hypot(oe.x - e.x, oe.y - e.y) < 120) oe.hp -= 55;
+        // ★ 100배 고급 블렌더 3D 에너지 코어 캡슐 드롭! (실드/화기/전술 3종)
+        if (e.dropCrate || isBig || Math.random() < 0.14) {
+          const r = Math.random();
+          const kind = r < 0.38 ? 'weapon' : (r < 0.72 ? 'shield' : 'tactical');
+          s.pickups.push({ x: e.x, y: e.y, kind, rot: 0 });
         }
-        if (e.dropCrate) s.pickups.push({ x: e.x, y: e.y, type: 'supply' });
         s.enemies.splice(i, 1);
-
-        // ★ 버전 A & 버전 B 모두 웨이브 클리어마다 전술 카드 3택1 발동!
-        if ((s.mode === 'military' || s.mode === 'cyberpunk') && !s.bossSpawned && s.kills >= s.cyberDraftNext) {
-          s.cyberDraftNext += 18;
-          this.setPaused(true);
-          const picks = [...CYBER_CARDS].sort(() => Math.random() - 0.5).slice(0, 3);
-          this.cb.onCyberDraft && this.cb.onCyberDraft(picks);
-        }
       } else if (e.y > this.H + 60) s.enemies.splice(i, 1);
     }
 
-    // 보급 상자 수령
+    // ★ 100배 고급 3D 에너지 코어 캡슐 — 기체 근처 자기장 흡인 + 즉시 강화!
     for (let i = s.pickups.length - 1; i >= 0; i--) {
-      const pk = s.pickups[i]; pk.y += 90 * dt;
-      if (Math.hypot(pk.x - p.x, pk.y - p.y) < 38) {
-        p.hp = Math.min(p.maxHp, p.hp + 45);
-        s.skills.nuke = Math.min(100, s.skills.nuke + 35);
-        s.skills.barrage = Math.min(100, s.skills.barrage + 45);
-        audio.play('graze', { vol: 0.85, pitchMin: 0.85, pitchMax: 0.95 });
-        this.cb.onAlert && this.cb.onAlert('📦 전술 보급 확보! 실드 +45 · 필살기 급속 충전!', false);
+      const pk = s.pickups[i];
+      pk.rot = (pk.rot || 0) + dt * 2.4;
+      const dist = Math.hypot(pk.x - p.x, pk.y - p.y);
+      if (dist < 145) {
+        // 자기장 트랙터 빔 흡인!
+        const ang = Math.atan2(p.y - pk.y, p.x - pk.x);
+        pk.x += Math.cos(ang) * 380 * dt;
+        pk.y += Math.sin(ang) * 380 * dt;
+      } else {
+        pk.y += 72 * dt;
+      }
+      if (dist < 38) {
+        audio.play('graze', { vol: 0.9, pitchMin: 0.85, pitchMax: 1.05 });
+        if (pk.kind === 'weapon') {
+          s.weaponLv = Math.min(4, s.weaponLv + 1);
+          this.cb.onAlert && this.cb.onAlert(`🔥 화기 과충전 코어 확보! 주포 LV.${s.weaponLv}`, false);
+        } else if (pk.kind === 'shield') {
+          p.hp = Math.min(p.maxHp, p.hp + 48);
+          this.cb.onAlert && this.cb.onAlert('💚 나노 실드 코어 확보! 기체 내구도 +48', false);
+        } else {
+          s.skills.nuke = Math.min(100, s.skills.nuke + 38);
+          s.skills.emp = Math.min(100, s.skills.emp + 45);
+          s.skills.barrage = Math.min(100, s.skills.barrage + 48);
+          this.cb.onAlert && this.cb.onAlert('⚡ 전술 에너지 코어 확보! 필살기 급속 충전!', false);
+        }
         s.pickups.splice(i, 1);
-      } else if (pk.y > this.H + 30) s.pickups.splice(i, 1);
+      } else if (pk.y > this.H + 40) s.pickups.splice(i, 1);
     }
 
     // ★ 초거대 보스 5종 복합 전술 패턴 업데이트!
@@ -1137,6 +1177,9 @@ export class V1ShowcaseEngine {
     }
     if (s.slowmoTimer > 0) { ctx.fillStyle = 'rgba(20, 90, 180, 0.24)'; ctx.fillRect(0, 0, W, H); }
 
+    // 1-B) ★ 100배 고급 바닥 지형 홀로그램 원소 스캔 필드 (물·불·번개)
+    this.elem.drawGroundFields(ctx);
+
     // 2) Smoke
     for (const sm of s.smoke) {
       ctx.fillStyle = `rgba(18, 18, 22, ${Math.max(0, sm.life * 0.55)})`;
@@ -1158,13 +1201,38 @@ export class V1ShowcaseEngine {
       ctx.restore();
     }
 
-    // 보급 상자
+    // ★ 100배 고급 블렌더 3D 에너지 코어 캡슐 + 회전 홀로그램 외곽 링 + 자기장 광선!
     for (const pk of s.pickups) {
+      const spUrl = pk.kind === 'weapon' ? 'assets/sprites/pickup_weapon_core.png'
+        : (pk.kind === 'shield' ? 'assets/sprites/pickup_shield_core.png' : 'assets/sprites/pickup_tactical_core.png');
+      const col = pk.kind === 'weapon' ? '#ff8e28' : (pk.kind === 'shield' ? '#30f598' : '#38e8ff');
+      const im = this.img(spUrl);
+
       ctx.save();
-      ctx.fillStyle = '#28e88a'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
-      ctx.fillRect(pk.x - 13, pk.y - 13, 26, 26); ctx.strokeRect(pk.x - 13, pk.y - 13, 26, 26);
-      ctx.fillStyle = '#04120a'; ctx.font = '900 13px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('+', pk.x, pk.y + 5); ctx.restore();
+      // 기체 근처 진입 시 자기장 트랙터 빔 연결선
+      const d = Math.hypot(pk.x - p.x, pk.y - p.y);
+      if (d < 145) {
+        ctx.strokeStyle = col; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(pk.x, pk.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      // 은은한 방사형 후광
+      const hg = ctx.createRadialGradient(pk.x, pk.y, 4, pk.x, pk.y, 26);
+      hg.addColorStop(0, col); hg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.42; ctx.fillStyle = hg;
+      ctx.beginPath(); ctx.arc(pk.x, pk.y, 26, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // 회전 홀로그램 외곽 아크
+      ctx.translate(pk.x, pk.y);
+      ctx.strokeStyle = col; ctx.lineWidth = 1.6;
+      for (let k = 0; k < 2; k++) {
+        const a = pk.rot + k * Math.PI;
+        ctx.beginPath(); ctx.arc(0, 0, 21, a, a + 1.2); ctx.stroke();
+      }
+      // 블렌더 3D PBR 에너지 캡슐 본체
+      if (im) ctx.drawImage(im, -18, -18, 36, 36);
+      ctx.restore();
     }
 
     // 4) Colossal Boss with TRUE EXACT SILHOUETTE SHADOW!
@@ -1349,6 +1417,9 @@ export class V1ShowcaseEngine {
     if (p.invuln > 0 && Math.floor(s.time * 16) % 2 === 0) ctx.globalAlpha = 0.45;
     if (pim) ctx.drawImage(pim, p.x - 36, p.y - 36, 72, 72);
     ctx.restore();
+
+    // ★ 100배 고급 지상 원소 흡수 플라즈마 스트림 + 기체 하단 회전 홀로그램 HUD 링 + 교차 충격파
+    this.elem.drawPlayerAuraAndStreams(ctx, p, W, H);
 
     if (s.empShieldTimer > 0) {
       ctx.save();

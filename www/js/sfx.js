@@ -1,15 +1,20 @@
 // ============================================================================
-// SKY AEGIS v0.4.0 — Web Audio 합성 타격음 엔진 (7종 전투음 완전 구분 · 용량 0KB)
-// 발칸 · 빙결 빔 · 연쇄 번개 · 생체 드론 · 원소 폭발 · 태양광 각성 · 보스 레이저 · 대폭발
+// SKY AEGIS v0.5.0 — 시네마틱 3단 레이어 실사 사운드 엔진 (전자음 제거 · 묵직한 타격/폭발)
+// Layer 1: 서브베이스 펀치 (38~95Hz 저음 충격파)
+// Layer 2: 다층 필터 화약/폭풍 노이즈 (브라운/화이트 노이즈 로우패스·밴드패스 스윕)
+// Layer 3: 금속 파열·방어막 튕김(clang)·정화 화음(purify) 리버브 공명
 // ============================================================================
 
 class SfxEngine {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this.noiseBuf = null;
+    this.brownBuf = null;
     this.lastShot = 0;
     this.lastHit = 0;
     this.lastChain = 0;
+    this.lastClang = 0;
   }
 
   ensure() {
@@ -18,8 +23,24 @@ class SfxEngine {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) this.ctx = new AC();
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    if (!this.ctx) return null;
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+
+    // 사전 생성 화이트/브라운 노이즈 버퍼 (실제 화약·폭발 질감)
+    if (!this.noiseBuf) {
+      const sr = this.ctx.sampleRate;
+      const len = sr * 1.4;
+      this.noiseBuf = this.ctx.createBuffer(1, len, sr);
+      this.brownBuf = this.ctx.createBuffer(1, len, sr);
+      const wn = this.noiseBuf.getChannelData(0);
+      const bn = this.brownBuf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const r = Math.random() * 2 - 1;
+        wn[i] = r;
+        last = (last + 0.04 * r) / 1.04;
+        bn[i] = Math.max(-1, Math.min(1, last * 3.8));
+      }
     }
     return this.ctx;
   }
@@ -28,148 +49,194 @@ class SfxEngine {
     this.enabled = !!on;
   }
 
-  tone(freq, endFreq, dur, type = 'triangle', vol = 0.12, delay = 0) {
+  // 저음 서브베이스 펀치 (실제 포격·폭발의 묵직한 가슴 울림)
+  subPunch(startHz, endHz, dur, vol = 0.28, delay = 0) {
     const ctx = this.ensure();
     if (!ctx) return;
     const now = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(25, freq), now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(25, endFreq), now + dur);
-    gain.gain.setValueAtTime(vol, now);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(Math.max(24, startHz), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(22, endHz), now + dur);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + dur);
+    osc.stop(now + dur + 0.02);
   }
 
-  noise(dur, vol = 0.14, hpFreq = 400, delay = 0) {
+  // 필터링된 화약·충격파·금속 파편 노이즈 버스트
+  blastNoise(dur, vol = 0.24, filterType = 'lowpass', startFreq = 1200, endFreq = 180, brown = true, delay = 0) {
     const ctx = this.ensure();
     if (!ctx) return;
-    const sr = ctx.sampleRate;
-    const len = Math.max(1, Math.floor(sr * dur));
-    const buf = ctx.createBuffer(1, len, sr);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.value = hpFreq;
-    const gain = ctx.createGain();
     const now = ctx.currentTime + delay;
-    gain.gain.setValueAtTime(vol, now);
+    const src = ctx.createBufferSource();
+    src.buffer = brown ? this.brownBuf : this.noiseBuf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(startFreq, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
+    filter.Q.value = filterType === 'bandpass' ? 2.4 : 0.9;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
     src.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
-    src.start(now);
+    src.start(now, Math.random() * 0.25, dur + 0.05);
   }
 
-  // 1) 상시 발칸 + 지형별 무기 발사음 구분
+  // 금속성 배음 공명 (방어막 튕김·부위 파열·정화 종소리)
+  metalTone(freqs, dur, vol = 0.12, type = 'triangle', delay = 0) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime + delay;
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, f * 0.88), now + dur);
+      const v = vol / (idx + 1);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(v, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    });
+  }
+
+  // 1) 묵직한 기관포/발칸 사격음 (기계음 제거 -> 저음 쿵 + 짧은 화약 탄성)
   shot(element = 'water') {
     const now = performance.now();
-    if (now - this.lastShot < 68) return;
+    if (now - this.lastShot < 72) return;
     this.lastShot = now;
-    // 경쾌한 플라즈마 발칸 타격음
-    this.tone(760, 290, 0.045, 'square', 0.032);
+    // 묵직한 20mm 발칸 저음 킥 + 짧은 화약 파열
+    this.subPunch(135, 48, 0.055, 0.12);
+    this.blastNoise(0.048, 0.075, 'bandpass', 1450, 420, false);
+
     if (element === 'water') {
-      // 빙결 헬릭스 빔: 맑은 고음 결정 공명
-      this.tone(1180, 620, 0.075, 'sine', 0.052);
+      // 빙결 헬릭스: 차갑고 묵직한 저온 압력 분사
+      this.blastNoise(0.07, 0.05, 'bandpass', 2400, 900, false);
     } else if (element === 'electric') {
-      // 프랙탈 연쇄 번개: 날카로운 고압 스파크
-      this.tone(1480, 420, 0.055, 'sawtooth', 0.045);
+      // 프랙탈 전기: 고압 방전 지직거림
+      this.blastNoise(0.055, 0.065, 'highpass', 2200, 1100, false);
     } else {
-      // 에메랄드 유도 드론: 부드러운 펄스 사출음
-      this.tone(540, 880, 0.07, 'triangle', 0.05);
+      // 생체 드론: 부드러운 공압 사출음
+      this.subPunch(190, 92, 0.065, 0.08);
     }
   }
 
-  // 2) 연쇄 번개 아크 크랙클
+  // 2) 고압 연쇄 번개 크랙클 (천둥 + 스파크)
   chainLightning() {
     const now = performance.now();
-    if (now - this.lastChain < 95) return;
+    if (now - this.lastChain < 110) return;
     this.lastChain = now;
-    this.noise(0.06, 0.08, 1800);
-    this.tone(1750, 520, 0.07, 'sawtooth', 0.05);
+    this.blastNoise(0.11, 0.12, 'highpass', 2800, 750, false);
+    this.subPunch(110, 38, 0.12, 0.14);
   }
 
-  // 3) 피격 타격음
+  // 3) 적 장갑 피격음 (묵직한 철판 타격)
   hit(crit = false) {
     const now = performance.now();
-    if (now - this.lastHit < 40) return;
+    if (now - this.lastHit < 48) return;
     this.lastHit = now;
     if (crit) {
-      this.tone(420, 140, 0.065, 'sawtooth', 0.07);
-      this.tone(980, 1420, 0.05, 'triangle', 0.05);
+      this.subPunch(160, 52, 0.085, 0.18);
+      this.blastNoise(0.075, 0.12, 'bandpass', 1900, 500, false);
     } else {
-      this.tone(240, 110, 0.038, 'square', 0.036);
+      this.subPunch(115, 58, 0.04, 0.08);
     }
   }
 
-  // 4) 일반 폭발 & 대폭발 (모함 부위 파괴 / 보스 격파)
+  // 4) 방어막/장갑 튕김음 (부위가 살아있을 때 본체를 치면 나는 금속 팅! 소리)
+  deflect() {
+    const now = performance.now();
+    if (now - this.lastClang < 120) return;
+    this.lastClang = now;
+    this.metalTone([820, 1340, 2110], 0.11, 0.075, 'triangle');
+  }
+
+  // 5) 3단 레이어 실사 폭발음 (임팩트 저음 쾅 -> 0.08초 굉음 -> 파편 잔향)
   explode(big = false) {
     if (big) {
-      this.noise(0.45, 0.22, 140);
-      this.tone(135, 28, 0.48, 'sawtooth', 0.20);
-      this.tone(85, 24, 0.42, 'triangle', 0.16, 0.07);
+      // Layer 1: 가슴을 때리는 초저음 펀치
+      this.subPunch(98, 24, 0.58, 0.36);
+      // Layer 2: 두터운 화약 폭풍 굉음
+      this.blastNoise(0.68, 0.30, 'lowpass', 950, 95, true);
+      // Layer 3: 0.09초 뒤 2차 폭발 + 금속 파편 튀는 소리
+      this.subPunch(74, 22, 0.52, 0.28, 0.09);
+      this.blastNoise(0.45, 0.18, 'bandpass', 1800, 260, false, 0.06);
     } else {
-      this.noise(0.16, 0.11, 320);
-      this.tone(210, 42, 0.17, 'sawtooth', 0.10);
+      this.subPunch(115, 34, 0.22, 0.22);
+      this.blastNoise(0.24, 0.18, 'lowpass', 1100, 160, true);
     }
   }
 
-  // 5) 부위 파괴 전용 금속 파열음
+  // 6) 거대 모함 부위 파괴 전용 철판 찢어짐 + 연쇄 대폭발
   partBreak() {
-    this.noise(0.32, 0.20, 500);
-    this.tone(520, 68, 0.34, 'sawtooth', 0.17);
-    this.tone(1120, 320, 0.22, 'square', 0.09, 0.04);
+    this.subPunch(110, 26, 0.45, 0.34);
+    this.blastNoise(0.48, 0.28, 'lowpass', 1400, 140, true);
+    this.metalTone([420, 690, 1180], 0.30, 0.14, 'sawtooth', 0.02);
+    this.blastNoise(0.32, 0.20, 'bandpass', 2400, 420, false, 0.08);
   }
 
-  // 6) 원소 교차 폭발
+  // 7) 원소 교차 대폭발 (저음 충격파 + 공명 파동)
   reaction() {
-    this.noise(0.26, 0.16, 700);
-    this.tone(480, 1380, 0.20, 'sine', 0.13);
-    this.tone(920, 180, 0.28, 'sawtooth', 0.12, 0.06);
+    this.subPunch(120, 28, 0.42, 0.30);
+    this.blastNoise(0.36, 0.22, 'bandpass', 1600, 240, true);
+    this.metalTone([330, 495, 660], 0.35, 0.11, 'sine', 0.04);
   }
 
-  // 7) 3-노드 화염 태양광 기둥 오버드라이브 각성
+  // 8) 화염 태양광 오버드라이브 (초대형 빔 점화 굉음)
   solarOverdrive() {
-    this.noise(0.55, 0.18, 220);
-    this.tone(240, 960, 0.38, 'sawtooth', 0.15);
-    this.tone(520, 1560, 0.50, 'sine', 0.14, 0.10);
-    this.tone(160, 48, 0.52, 'triangle', 0.16, 0.05);
+    this.subPunch(82, 26, 0.72, 0.36);
+    this.blastNoise(0.80, 0.26, 'lowpass', 1400, 220, true);
+    this.metalTone([220, 330, 440, 660], 0.65, 0.12, 'triangle', 0.08);
   }
 
-  // 8) 보스 궤도 레이저 발사음
+  // 9) 보스 궤도 레이저 발사음 (무거운 에너지 포격)
   bossLaser() {
-    this.noise(0.35, 0.14, 900);
-    this.tone(880, 190, 0.38, 'sawtooth', 0.14);
-    this.tone(1320, 420, 0.32, 'sine', 0.09, 0.03);
+    this.subPunch(95, 32, 0.48, 0.30);
+    this.blastNoise(0.46, 0.22, 'bandpass', 1250, 260, false);
   }
 
-  // 9) 애프터버너 워프 가속음
+  // 10) 애프터버너 워프 제트 추력음
   warp() {
-    this.noise(0.60, 0.15, 600);
-    this.tone(180, 1120, 0.55, 'sawtooth', 0.12);
-    this.tone(360, 1480, 0.55, 'sine', 0.09, 0.06);
+    this.subPunch(68, 165, 0.55, 0.24);
+    this.blastNoise(0.65, 0.22, 'bandpass', 420, 2200, true);
+  }
+
+  // 11) 독립기념관 기념탑 원복(정화) 시네마틱 화음
+  purify() {
+    this.subPunch(85, 35, 0.55, 0.24);
+    this.metalTone([261.6, 329.6, 392.0, 523.2], 1.15, 0.14, 'sine', 0.05);
+    this.metalTone([523.2, 659.2, 784.0, 1046.5], 1.35, 0.12, 'triangle', 0.32);
   }
 
   warning() {
-    this.tone(760, 460, 0.22, 'sawtooth', 0.12);
-    this.tone(760, 460, 0.22, 'sawtooth', 0.12, 0.26);
+    this.subPunch(140, 90, 0.24, 0.20);
+    this.metalTone([320, 480], 0.24, 0.10, 'sawtooth');
+    this.subPunch(140, 90, 0.24, 0.20, 0.30);
+    this.metalTone([320, 480], 0.24, 0.10, 'sawtooth', 0.30);
   }
 
   pickup() {
-    this.tone(640, 1260, 0.13, 'sine', 0.095);
-    this.tone(960, 1540, 0.10, 'triangle', 0.07, 0.06);
+    this.metalTone([523.2, 784.0], 0.16, 0.09, 'sine');
+    this.metalTone([784.0, 1046.5], 0.18, 0.08, 'triangle', 0.07);
   }
 
   damage() {
-    this.noise(0.18, 0.16, 260);
-    this.tone(185, 52, 0.24, 'sawtooth', 0.17);
+    this.subPunch(130, 34, 0.28, 0.30);
+    this.blastNoise(0.24, 0.24, 'lowpass', 900, 140, true);
   }
 }
 

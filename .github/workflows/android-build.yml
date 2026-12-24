@@ -65,11 +65,11 @@ jobs:
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -s "$APK" && test -s "$AAB"
           mkdir -p handoff
-          cp "$APK" handoff/SKY_AEGIS_v0.4.0_Preview.apk
-          cp "$AAB" handoff/SKY_AEGIS_v0.4.0_PlayStore.aab
+          cp "$APK" handoff/SKY_AEGIS_v0.5.0_Preview.apk
+          cp "$AAB" handoff/SKY_AEGIS_v0.5.0_PlayStore.aab
           (cd handoff && sha256sum *.apk *.aab > SHA256SUMS.txt)
       - name: Publish Draft Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v0.4.0-${GITHUB_RUN_ID}" handoff/* --target "$GITHUB_SHA" --draft --prerelease --title "SKY AEGIS v0.4.0 (전투 코어·타격감 6종 전면 이식 & 천안 8대 거점 순회)" --notes "SKY AEGIS v0.4.0: Juice 6종 타격감 엔진, 빙결 헬릭스 빔·프랙탈 연쇄 번개·에메랄드 잔상 드론, 원소 교차 폭발 3종(과부하 황금드론 12~18기 포함), 화염 태양광 기둥 오버드라이브, 천안 8대 거점 계단식 순회 & 부위 파괴 거대 모함 포함 3단계 보스, 정식 서명 AAB."
+          gh release create "v0.5.0-${GITHUB_RUN_ID}" handoff/* --target "$GITHUB_SHA" --draft --prerelease --title "SKY AEGIS v0.5.0 (저고도 동네 지도 · 블렌더 3D 타워 보스 & 파츠 분리 모함 · 시네마틱 사운드)" --notes "SKY AEGIS v0.5.0: 초저속 저고도 천안 3대 핵심 동네 지도(신부동/천호지/독립기념관), 하위 1~3호기 3D 전술 지형 vs 상위 4~5호기 위성 레이더 실사 지도 해금, 블렌더 3D 분리 파츠 거대 모함 & 타워 보스 3종(독립기념관 원복 시네마틱 이벤트), 3단 레이어 시네마틱 실사 사운드, 격납고 무기 시연 미리보기."

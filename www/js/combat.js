@@ -122,7 +122,7 @@ export class CombatEngine {
     this.resizeHiDPI();
     this.paused = false;
     this.dragging = false;
-    this.mapBg.setLocation(region.lat, region.lng, useSatellite);
+    this.mapBg.setSector(region, useSatellite);
     this.resonance.reset(region.terrains || ['electric', 'water', 'forest']);
     this.resonance.spawnZone(this.viewW, this.viewH * 0.30);
     this.resonance.spawnZone(this.viewW, this.viewH * 0.68);
@@ -181,6 +181,9 @@ export class CombatEngine {
       starbursts: [],        // ★ 광학 스타버스트
       hexWaves: [],          // ★ 육각 충격파 링
       dmgTexts: [],          // ★ K 단위 팝인 폭주 데미지 텍스트
+      debris: [],            // ★ 부위 파괴 시 뜯겨 날아가는 실제 파편
+      smoke: [],             // ★ 파괴된 부위에서 계속 피어오르는 검은 연기·스파크
+      purifyEvent: null,     // ★ 독립기념관 기념탑 원복(정화) 시네마틱 이벤트
       boss: null
     };
 
@@ -436,13 +439,13 @@ export class CombatEngine {
         color: sp.color, auraColor: 'rgba(255, 155, 48, 0.46)',
         age: 0, fireCd: 880, laserCd: 4.5, patternIdx: 0, hitFlash: 0, armorShred: 0,
         pillars: [],
-        // ★ 거대 적 모함 순차 부위 파괴 시스템 (1단계 방어막 생성기 -> 2단계 회전 포탑 -> 3단계 원자로 코어)
+        // ★ 블렌더 3D 분리 파츠 5기 (1단계 방어막 생성기 -> 2단계 회전 포탑 -> 3단계 원자로 코어)
         parts: [
-          { id: 'shield_L', stage: 1, label: '방어막 생성기(좌)', ox: -68, oy: -6, r: 22, hp: genHp, maxHp: genHp, col: '#38c8ff', hitFlash: 0 },
-          { id: 'shield_R', stage: 1, label: '방어막 생성기(우)', ox:  68, oy: -6, r: 22, hp: genHp, maxHp: genHp, col: '#38c8ff', hitFlash: 0 },
-          { id: 'turret_L', stage: 2, label: '회전 포탑(좌)',     ox: -44, oy: 28, r: 20, hp: turHp, maxHp: turHp, col: '#ffd24c', hitFlash: 0 },
-          { id: 'turret_R', stage: 2, label: '회전 포탑(우)',     ox:  44, oy: 28, r: 20, hp: turHp, maxHp: turHp, col: '#ffd24c', hitFlash: 0 },
-          { id: 'core_C',   stage: 3, label: '중앙 원자로 코어',  ox:   0, oy: 12, r: 26, hp: coreHp, maxHp: coreHp, col: '#ff6a1c', hitFlash: 0 }
+          { id: 'shield_L', kind: 'shield', sprite: sp.partSprites.shield, stage: 1, label: '방어막 생성기(좌)', ox: -72, oy: -10, r: 26, hp: genHp, maxHp: genHp, col: '#38c8ff', hitFlash: 0 },
+          { id: 'shield_R', kind: 'shield', sprite: sp.partSprites.shield, stage: 1, label: '방어막 생성기(우)', ox:  72, oy: -10, r: 26, hp: genHp, maxHp: genHp, col: '#38c8ff', hitFlash: 0 },
+          { id: 'turret_L', kind: 'turret', sprite: sp.partSprites.turret, stage: 2, label: '회전 포탑(좌)',     ox: -46, oy: 34,  r: 24, hp: turHp, maxHp: turHp, col: '#ffd24c', hitFlash: 0 },
+          { id: 'turret_R', kind: 'turret', sprite: sp.partSprites.turret, stage: 2, label: '회전 포탑(우)',     ox:  46, oy: 34,  r: 24, hp: turHp, maxHp: turHp, col: '#ffd24c', hitFlash: 0 },
+          { id: 'core_C',   kind: 'core',   sprite: sp.partSprites.core,   stage: 3, label: '중앙 원자로 코어',  ox:   0, oy: 12,  r: 30, hp: coreHp, maxHp: coreHp, col: '#ff6a1c', hitFlash: 0 }
         ]
       };
       this.notifyTop(s.lang === 'ko' ? `⚠️ 거대 모함 출현 — 파란 방어막 생성기부터 파괴하세요!` : `⚠️ MOTHERSHIP — DESTROY BLUE SHIELD GENERATORS FIRST!`, true);
@@ -489,9 +492,11 @@ export class CombatEngine {
     if (!ignoreDefense) {
       if (b.parts) {
         const st = this.getActiveMothershipStage(b);
-        armorMult = st === 1 ? 0.15 : (st === 2 ? 0.35 : (st === 3 ? 0.60 : 1.25));
+        armorMult = st === 1 ? 0.12 : (st === 2 ? 0.30 : (st === 3 ? 0.55 : 1.30));
+        if (st <= 2) sfx.deflect(); // 부위가 남아있으면 금속 튕김음!
       } else if (b.pillars && b.pillars.some(pl => pl.hp > 0)) {
         armorMult = 0.25;
+        sfx.deflect();
       }
     }
     if (b.armorShred > 0) armorMult *= 1.35;
@@ -669,6 +674,37 @@ export class CombatEngine {
     const H = this.viewH;
     const p = s.player;
     s.time += dt;
+
+    // ★ 독립기념관 기념탑 원복(정화) 시네마틱 이벤트 진행 중
+    if (s.purifyEvent) {
+      const pe = s.purifyEvent;
+      pe.timer -= dt;
+      pe.progress = Math.min(1, 1 - pe.timer / pe.duration);
+      this.mapBg.update(dt * 0.4);
+      if (s.trauma > 0) s.trauma = Math.max(0, s.trauma - dt * 1.4);
+      if (Math.random() < 0.45) {
+        this.spawnBurst(pe.x + (Math.random() - 0.5) * 110, pe.y + (Math.random() - 0.5) * 90, '#ffe878', 4);
+      }
+      for (let i = s.particles.length - 1; i >= 0; i--) {
+        const pt = s.particles[i]; pt.x += pt.vx; pt.y += pt.vy; pt.life -= dt * 1.6;
+        if (pt.life <= 0) s.particles.splice(i, 1);
+      }
+      for (let i = s.hexWaves.length - 1; i >= 0; i--) {
+        const hw = s.hexWaves[i]; hw.r += (hw.maxR - hw.r) * Math.min(1, dt * 6); hw.life -= dt * 1.5;
+        if (hw.life <= 0) s.hexWaves.splice(i, 1);
+      }
+      for (let i = s.starbursts.length - 1; i >= 0; i--) {
+        s.starbursts[i].life -= dt * 2.2;
+        if (s.starbursts[i].life <= 0) s.starbursts.splice(i, 1);
+      }
+      if (pe.timer <= 0) {
+        s.purifyEvent = null;
+        s.phase = 'victory';
+        this.running = false;
+        this.cb.onFinish && this.cb.onFinish({ victory: true, score: s.score, region: s.region, revivedThisRun: s.revivedThisRun });
+      }
+      return;
+    }
 
     // 애프터버너 워프 시 지도 일시 고속 가속
     this.mapBg.update(s.warpTimer > 0 ? dt * 9.5 : dt);
@@ -976,32 +1012,49 @@ export class CombatEngine {
         this.damagePlayer(22);
       }
 
-      // ★ 중간 보스(거대 적 모함) 순차 부위 파괴 처리: 1단계 방어막 생성기 -> 2단계 포탑 -> 3단계 원자로 코어!
+      // ★ 중간 보스(거대 적 모함) 순차 부위 파괴 처리: 실제 3D 파츠가 뜯겨 날아가고 검은 연기·스파크 발생!
       if (b.parts) {
         const activeStage = this.getActiveMothershipStage(b);
         for (const pt of b.parts) {
           if (pt.hitFlash > 0) pt.hitFlash -= dt;
-          if (pt.hp <= 0) continue;
           pt.x = b.x + pt.ox;
           pt.y = b.y + pt.oy;
-          if (pt.stage !== activeStage) continue; // 현재 단계 부위만 타격 가능!
+          if (pt.hp <= 0) {
+            // 파괴된 자리에 검은 연기 + 전기 스파크 지속 분출!
+            if (Math.random() < 0.32) {
+              s.smoke.push({ x: pt.x + (Math.random() - 0.5) * 12, y: pt.y + (Math.random() - 0.5) * 10, vx: (Math.random() - 0.5) * 14, vy: -22 - Math.random() * 18, r: 6 + Math.random() * 7, life: 1.0 });
+            }
+            if (Math.random() < 0.14) {
+              this.spawnBurst(pt.x, pt.y, '#ffbe3b', 2);
+            }
+            continue;
+          }
+          if (pt.stage !== activeStage) continue;
 
           for (let bi = s.bullets.length - 1; bi >= 0; bi--) {
             const bl = s.bullets[bi];
-            if (Math.hypot(bl.x - pt.x, bl.y - pt.y) < pt.r + 10) {
+            if (Math.hypot(bl.x - pt.x, bl.y - pt.y) < pt.r + 12) {
               pt.hp -= bl.dmg;
-              pt.hitFlash = 0.07;
+              pt.hitFlash = 0.08;
+              sfx.hit(true);
               this.spawnBurst(bl.x, bl.y, pt.col, 4);
               s.bullets.splice(bi, 1);
               if (pt.hp <= 0) {
                 sfx.partBreak();
-                this.addTrauma(0.58);
-                this.triggerHitstop(0.06);
-                this.spawnBurst(pt.x, pt.y, pt.col, 24);
-                this.spawnStarburst(pt.x, pt.y, '#ffe45e', 52);
-                this.spawnHexWave(pt.x, pt.y, pt.col, 110);
-                this.spawnDamageText(pt.x, pt.y, 420, true, 'PART BREAK!');
-                // 방어막 생성기 모두 파괴 시 모함 실드 즉시 붕괴!
+                this.addTrauma(0.68);
+                this.triggerHitstop(0.065);
+                this.spawnBurst(pt.x, pt.y, pt.col, 28);
+                this.spawnStarburst(pt.x, pt.y, '#ffe45e', 58);
+                this.spawnHexWave(pt.x, pt.y, pt.col, 125);
+                this.spawnDamageText(pt.x, pt.y, 480, true, 'PART BREAK!');
+                // 실제 뜯겨 날아가는 3D 파츠 잔해 스폰!
+                s.debris.push({
+                  sprite: pt.sprite, x: pt.x, y: pt.y, size: pt.r * 2.1,
+                  vx: (pt.ox >= 0 ? 1 : -1) * (65 + Math.random() * 45),
+                  vy: -45 + Math.random() * 30,
+                  rot: 0, vrot: (Math.random() < 0.5 ? 1 : -1) * 5.2,
+                  life: 1.15
+                });
                 const nextSt = this.getActiveMothershipStage(b);
                 if (pt.stage === 1 && nextSt >= 2) {
                   b.shield = 0;
@@ -1129,6 +1182,22 @@ export class CombatEngine {
           s.phase = 'sector';
           s.pickups.push({ x: W * 0.5 - 26, y: 185, type: 'power' });
           s.pickups.push({ x: W * 0.5 + 26, y: 190, type: 'heal' });
+        } else if (s.region.hasPurifyEvent && s.region.purifiedSprite) {
+          // ★ 독립기념관 상공 기념탑 원복(정화) 시네마틱 이벤트!
+          sfx.purify();
+          this.spawnHexWave(b.x, b.y, '#ffe45e', 280);
+          this.spawnStarburst(b.x, b.y, '#ffffff', 110);
+          this.notifyTop(
+            s.lang === 'ko' ? '✨ 독립기념관 상공 쌍날개 기념탑 정화 · 원복 완료!' : '✨ INDEPENDENCE MONUMENT PURIFIED & RESTORED!',
+            true
+          );
+          s.purifyEvent = {
+            x: b.x, y: b.y, size: b.size,
+            corruptSprite: s.region.bossSprite,
+            pureSprite: s.region.purifiedSprite,
+            duration: 2.8, timer: 2.8, progress: 0
+          };
+          return;
         } else {
           s.phase = 'victory';
           this.running = false;
@@ -1225,6 +1294,17 @@ export class CombatEngine {
       dtTxt.vy *= 0.92;
       dtTxt.life -= dt * 1.35;
       if (dtTxt.life <= 0) s.dmgTexts.splice(i, 1);
+    }
+    for (let i = s.debris.length - 1; i >= 0; i--) {
+      const db = s.debris[i];
+      db.x += db.vx * dt; db.y += db.vy * dt; db.vy += 120 * dt;
+      db.rot += db.vrot * dt; db.life -= dt;
+      if (db.life <= 0) s.debris.splice(i, 1);
+    }
+    for (let i = s.smoke.length - 1; i >= 0; i--) {
+      const sm = s.smoke[i];
+      sm.x += sm.vx * dt; sm.y += sm.vy * dt; sm.r += dt * 14; sm.life -= dt * 1.4;
+      if (sm.life <= 0) s.smoke.splice(i, 1);
     }
 
     this.cb.onHud && this.cb.onHud(this.getHudSnapshot());
@@ -1497,32 +1577,50 @@ export class CombatEngine {
         ctx.shadowBlur = 0;
       }
 
-      // ★ 거대 적 모함 순차 부위 파괴 마커 (방어막 생성기 -> 회전 포탑 -> 원자로 코어)
+      // ★ 거대 적 모함 실제 블렌더 3D 분리 파츠 렌더링 (파괴 시 검게 탄 구멍 + 연기!)
       if (b.parts) {
         const activeSt = this.getActiveMothershipStage(b);
         for (const pt of b.parts) {
-          if (pt.hp <= 0) continue;
           const px = b.x + pt.ox, py = b.y + pt.oy;
+          if (pt.hp <= 0) {
+            // 파괴되어 뜯겨 나간 자리: 검게 그을린 크레이터
+            ctx.fillStyle = 'rgba(10, 6, 4, 0.85)';
+            ctx.beginPath(); ctx.arc(px, py, pt.r * 0.55, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = 'rgba(255, 110, 30, 0.55)';
+            ctx.lineWidth = 1.6; ctx.stroke();
+            continue;
+          }
           const isTarget = pt.stage === activeSt;
+          const ptImg = pt.sprite ? this.getImg(pt.sprite) : null;
           ctx.save();
-          ctx.fillStyle = pt.hitFlash > 0 ? '#ffffff' : pt.col;
-          ctx.globalAlpha = isTarget ? 0.92 : 0.35;
-          ctx.shadowColor = pt.col;
-          ctx.shadowBlur = isTarget ? 14 : 4;
-          ctx.beginPath(); ctx.arc(px, py, pt.r * 0.55, 0, Math.PI * 2); ctx.fill();
-          if (isTarget) {
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 1.8;
-            ctx.setLineDash([4, 3]);
-            ctx.beginPath(); ctx.arc(px, py, pt.r * 0.92, 0, Math.PI * 2); ctx.stroke();
-            ctx.setLineDash([]);
-            // 부위 체력바
-            ctx.fillStyle = 'rgba(0,0,0,0.72)';
-            ctx.fillRect(px - 18, py - pt.r - 8, 36, 4);
+          ctx.translate(px, py);
+          if (pt.kind === 'turret') {
+            const aim = Math.atan2(p.y - py, p.x - px) - Math.PI / 2;
+            ctx.rotate(aim);
+          }
+          if (pt.hitFlash > 0) ctx.filter = 'brightness(2.8)';
+          if (ptImg) {
+            const sz = pt.r * 2.15;
+            ctx.drawImage(ptImg, -sz / 2, -sz / 2, sz, sz);
+          } else {
             ctx.fillStyle = pt.col;
-            ctx.fillRect(px - 18, py - pt.r - 8, 36 * Math.max(0, pt.hp / pt.maxHp), 4);
+            ctx.beginPath(); ctx.arc(0, 0, pt.r * 0.55, 0, Math.PI * 2); ctx.fill();
           }
           ctx.restore();
+
+          if (isTarget) {
+            ctx.save();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath(); ctx.arc(px, py, pt.r * 0.98, 0, Math.PI * 2); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(0,0,0,0.78)';
+            ctx.fillRect(px - 20, py - pt.r - 9, 40, 4.5);
+            ctx.fillStyle = pt.col;
+            ctx.fillRect(px - 20, py - pt.r - 9, 40 * Math.max(0, pt.hp / pt.maxHp), 4.5);
+            ctx.restore();
+          }
         }
       }
 
@@ -1539,6 +1637,49 @@ export class CombatEngine {
           ctx.fillRect(pl.x - 14, pl.y - 26, 28 * (pl.hp / pl.maxHp), 3.5);
         }
       }
+    }
+
+    // 7-B) ★ 독립기념관 쌍날개 기념탑 원복(정화) 시네마틱 렌더링
+    if (s.purifyEvent) {
+      const pe = s.purifyEvent;
+      const t = pe.progress;
+      const pureImg = this.getImg(pe.pureSprite);
+      const corrImg = this.getImg(pe.corruptSprite);
+      // 순백·황금 정화 광선 오라
+      const rad = pe.size * (0.9 + t * 0.55);
+      const pg = ctx.createRadialGradient(pe.x, pe.y, 12, pe.x, pe.y, rad);
+      pg.addColorStop(0, 'rgba(255, 252, 220, 0.95)');
+      pg.addColorStop(0.5, 'rgba(255, 214, 88, 0.52)');
+      pg.addColorStop(1, 'rgba(255, 214, 88, 0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath(); ctx.arc(pe.x, pe.y, rad, 0, Math.PI * 2); ctx.fill();
+
+      if (corrImg && t < 0.55) {
+        ctx.save(); ctx.globalAlpha = Math.max(0, 1 - t * 2);
+        ctx.drawImage(corrImg, pe.x - pe.size / 2, pe.y - pe.size / 2, pe.size, pe.size);
+        ctx.restore();
+      }
+      if (pureImg) {
+        ctx.save(); ctx.globalAlpha = Math.min(1, t * 1.6);
+        ctx.drawImage(pureImg, pe.x - pe.size / 2, pe.y - pe.size / 2, pe.size, pe.size);
+        ctx.restore();
+      }
+    }
+
+    // 7-C) 뜯겨 날아가는 3D 파츠 잔해 & 검은 연기
+    for (const sm of s.smoke) {
+      ctx.fillStyle = `rgba(28, 28, 34, ${Math.max(0, sm.life * 0.55)})`;
+      ctx.beginPath(); ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const db of s.debris) {
+      const dImg = db.sprite ? this.getImg(db.sprite) : null;
+      if (!dImg) continue;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, db.life));
+      ctx.translate(db.x, db.y);
+      ctx.rotate(db.rot);
+      ctx.drawImage(dImg, -db.size / 2, -db.size / 2, db.size, db.size);
+      ctx.restore();
     }
 
     // 8) 🌿 에메랄드 유도 드론 & 과부하 황금 드론 (꼬리 잔상)

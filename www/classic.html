@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>SKY AEGIS — v0.5.0</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="phone-shell">
+    <!-- 상단 헤더 -->
+    <div class="top-bar">
+      <div class="brand">
+        <h1>SKY AEGIS</h1>
+        <span id="hud-credits" class="credit-chip">CR 1,500</span>
+      </div>
+      <div class="top-controls">
+        <button id="btn-map" class="pill-btn" data-i18n="btnMap">천안 8대 거점</button>
+        <button id="btn-sortie" class="pill-btn active" data-i18n="btnSortie">출격</button>
+        <button id="btn-sfx" class="pill-btn">🔊</button>
+        <button id="btn-lang" class="pill-btn">KR/EN</button>
+      </div>
+    </div>
+
+    <!-- 현재 선택된 안전 거점 -->
+    <div class="region-bar">
+      <div id="active-region-chip">📍 [LV.1] 천안 (본부) · 아크-네온 오벨리스크</div>
+    </div>
+
+    <div id="unlock-toast"></div>
+
+    <!-- 2.5D 초고화질 세로 쇼룸 -->
+    <div id="showroom-viewport">
+      <div id="layer-bg" class="s-layer"></div>
+      <div id="layer-ship" class="s-layer"></div>
+      <div id="layer-specular" class="s-layer"></div>
+      <canvas id="mist-canvas"></canvas>
+      <canvas id="demo-canvas"></canvas>
+      <button id="btn-demo" class="demo-btn" data-i18n="btnDemo">⚔️ 무기 시연</button>
+
+      <div id="holo-stage">
+        <img id="radar-ring-overlay" src="assets/hangar/overlay_radar_holo_ring.png" alt="" />
+        <img id="bracket-left"  class="weapon-bracket left"  src="assets/hangar/overlay_weapon_bracket.png" alt="" />
+        <img id="bracket-right" class="weapon-bracket right" src="assets/hangar/overlay_weapon_bracket.png" alt="" />
+        <div id="wave-1" class="gold-wave"></div>
+        <div id="wave-2" class="gold-wave"></div>
+        <div id="wave-3" class="gold-wave"></div>
+      </div>
+
+      <div class="viewport-fade">
+        <div id="ship-tier" class="ship-tier"></div>
+        <div class="ship-name-row">
+          <div id="ship-name" class="ship-name"></div>
+          <div id="ship-weapon-tag" class="ship-weapon-tag"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 하단 대시보드 -->
+    <div class="lower-deck">
+      <div id="ship-desc" class="ship-desc"></div>
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-head"><span data-i18n="statFire">화력</span><span id="val-fire">72</span></div>
+          <div class="stat-bar"><div id="bar-fire" class="stat-fill"></div></div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-head"><span data-i18n="statSpeed">기동</span><span id="val-speed">84</span></div>
+          <div class="stat-bar"><div id="bar-speed" class="stat-fill"></div></div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-head"><span data-i18n="statRadar">레이더</span><span id="val-radar">70</span></div>
+          <div class="stat-bar"><div id="bar-radar" class="stat-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button id="btn-weapon" class="act-btn"><span class="act-t" data-i18n="actWeapon">무기 강화</span><span id="tag-weapon" class="act-s">LV.1</span></button>
+        <button id="btn-radar"  class="act-btn"><span class="act-t" data-i18n="actRadar">레이더 강화</span><span id="tag-radar" class="act-s">LV.1</span></button>
+        <button id="btn-sat"    class="act-btn gold-btn"><span class="act-t" data-i18n="actSat">실사 위성</span><span id="tag-sat" class="act-s" style="color:var(--gold);">OFF</span></button>
+      </div>
+
+      <div id="ship-selector" class="ship-selector"></div>
+
+      <div class="monetize-row">
+        <button id="btn-reward" class="shop-btn btn-reward" data-i18n="btnReward">🎁 무료 보급 (+600)</button>
+        <button id="btn-iap"    class="shop-btn btn-iap" data-i18n="btnIap">💎 파일럿 상점</button>
+      </div>
+    </div>
+
+    <!-- 전국 13대 거점 작전 지도 모달 -->
+    <div id="map-modal" class="modal-overlay">
+      <div class="modal-head">
+        <h2 data-i18n="mapTitle">전국 13대 거점 작전 지도</h2>
+        <button id="btn-map-close" class="pill-btn" data-i18n="btnClose">닫기</button>
+      </div>
+      <div class="modal-sub" data-i18n="mapSub">내 본부가 1단계(입문)이며 멀수록 13단계로 강해집니다. 북한·군사보안구역 영구 차단.</div>
+      <button id="btn-auto-locate" class="locate-btn" data-i18n="btnAutoLocate">📍 현재 위치 안전 본부 자동 탐색</button>
+      <div id="region-list"></div>
+    </div>
+
+    <!-- 전투 화면 (완전 무광고 · HiDPI 60fps · 실제 지도 + 지형 공명 + 3단계 보스) -->
+    <div id="combat-stage">
+      <canvas id="combat-canvas"></canvas>
+      <div class="combat-hud-top">
+        <div class="combat-row">
+          <div id="hud-region-tag" class="hud-pill">[LV.1] 천안</div>
+          <div id="hud-sector" class="hud-pill">S1/5 · 0/160</div>
+          <div class="hud-pill"><span id="hud-score">0</span></div>
+          <button id="btn-pause" class="pill-btn" style="pointer-events:auto;">⏸</button>
+        </div>
+        <div class="combat-row">
+          <span style="font-size:10px;font-weight:800;color:#4dff99;">HP</span>
+          <div class="hp-wrap"><div id="hud-hp-bar"></div></div>
+        </div>
+        <div id="hud-boss-wrap">
+          <div id="hud-boss-name">BOSS</div>
+          <div class="boss-bar-bg"><div id="hud-boss-fill"></div></div>
+          <div id="hud-boss-shield"></div>
+        </div>
+        <div id="combat-top-alert" class="combat-top-alert"></div>
+      </div>
+
+      <!-- 지형 숙련 자동 진화 3열 미니 바 (MK.1 -> MK.3) -->
+      <div class="mastery-dock">
+        <div id="m-water" class="m-cell" style="color:#38e8ff;">
+          ❄️ <span id="m-water-mk">MK.1</span>
+          <div class="m-bar"><div id="m-water-bar" class="m-fill" style="background:#38e8ff;"></div></div>
+        </div>
+        <div id="m-electric" class="m-cell" style="color:#ffd24c;">
+          ⚡ <span id="m-electric-mk">MK.1</span>
+          <div class="m-bar"><div id="m-electric-bar" class="m-fill" style="background:#ffd24c;"></div></div>
+        </div>
+        <div id="m-forest" class="m-cell" style="color:#45f59b;">
+          🌿 <span id="m-forest-mk">MK.1</span>
+          <div class="m-bar"><div id="m-forest-bar" class="m-fill" style="background:#45f59b;"></div></div>
+        </div>
+      </div>
+
+      <button id="btn-emp" class="ready">⚡ EMP</button>
+    </div>
+
+    <!-- 일시정지 모달 -->
+    <div id="pause-modal" class="modal-overlay">
+      <div class="res-box">
+        <div class="res-title" data-i18n="btnPause">일시정지</div>
+        <div class="res-actions">
+          <button id="btn-resume" class="shop-btn btn-reward" data-i18n="btnResume">전투 재개</button>
+          <button id="btn-pause-quit" class="shop-btn btn-iap" data-i18n="btnBack">격납고 복귀</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 전투 결과 모달 (보상형 부활 · 승리 2배 영역) -->
+    <div id="result-modal" class="modal-overlay">
+      <div class="res-box">
+        <div id="res-title" class="res-title">거점 탈환 성공!</div>
+        <div id="res-detail" class="res-detail"></div>
+        <button id="btn-res-bonus" class="shop-btn btn-iap">🎬 보상형 부활</button>
+        <div class="res-actions">
+          <button id="btn-res-hangar" class="shop-btn btn-reward" data-i18n="btnBack">격납고 복귀</button>
+          <button id="btn-res-retry"  class="shop-btn btn-iap" data-i18n="btnRetry">다시 출격</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

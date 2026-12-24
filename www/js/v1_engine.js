@@ -96,6 +96,7 @@ export class V1ShowcaseEngine {
   preload() {
     const urls = [
       ...EXP_FRAMES,
+      'assets/sprites/v11_turret_heavy.png',
       ...Object.values(MODE_CONFIGS).flatMap(m => [
         m.mapUrl, m.bossSprite, m.playerSprites.center, m.playerSprites.left, m.playerSprites.right
       ]),
@@ -202,6 +203,9 @@ export class V1ShowcaseEngine {
       smoke: [],
       sparks: [],
       dmgTexts: [],
+      pickups: [],      // 전략 폭격기 격파 시 드롭되는 화력/실드 보급품
+      waveCounter: 0,   // 편대 전술 순환 카운터
+      bossDying: null,  // ★ 2.6초 초거대 공중요새 연쇄 대폭발 시네마틱
       boss: null
     };
 
@@ -406,19 +410,24 @@ export class V1ShowcaseEngine {
     audio.play('exp_big', { vol: 0.9, pitchMin: 0.75, pitchMax: 0.82, minGapMs: 100 });
     this.cb.onAlert && this.cb.onAlert(`⚠️ WARNING — ${s.cfg.bossName} 상공 진입!`, true);
 
-    const hp = s.mode === 'military' ? 6400 : (s.mode === 'cyberpunk' ? 7000 : 7600);
+    const hp = s.mode === 'military' ? 7800 : (s.mode === 'cyberpunk' ? 7000 : 7600);
+    const isMil = s.mode === 'military';
+    const bW = isMil ? Math.min(this.W * 0.96, 412) : Math.min(this.W * 0.58, 232);
+    const bH = isMil ? bW * 0.667 : bW;
     s.boss = {
       name: s.cfg.bossName,
       sprite: s.cfg.bossSprite,
-      x: this.W * 0.5, y: -175, targetY: 162,
-      size: Math.min(this.W * 0.58, 232),
-      hp, maxHp: hp, age: 0, fireCd: 1.1, laserCd: 3.4, hitFlash: 0,
-      // Version A has 4 destructible heavy hardpoints!
-      parts: s.mode === 'military' ? [
-        { ox: -68, oy: -18, r: 22, hp: 520, maxHp: 520, col: '#ff9b38' },
-        { ox:  68, oy: -18, r: 22, hp: 520, maxHp: 520, col: '#ff9b38' },
-        { ox: -56, oy:  34, r: 20, hp: 580, maxHp: 580, col: '#ff4a38' },
-        { ox:  56, oy:  34, r: 20, hp: 580, maxHp: 580, col: '#ff4a38' }
+      x: this.W * 0.5, y: -bH * 0.85, targetY: isMil ? 148 : 162,
+      size: bW, w: bW, h: bH,
+      hp, maxHp: hp, age: 0, fireCd: 1.0, laserCd: 3.4, hitFlash: 0, recoilY: 0,
+      // Version A: 6 Colossal Hardpoints (4 rotating naval turrets + 2 VLS missile silo bays!)
+      parts: isMil ? [
+        { kind: 'turret', ox: -bW * 0.34, oy:  bH * 0.08, r: 22, hp: 540, maxHp: 540, col: '#ff9b38', recoil: 0 },
+        { kind: 'turret', ox:  bW * 0.34, oy:  bH * 0.08, r: 22, hp: 540, maxHp: 540, col: '#ff9b38', recoil: 0 },
+        { kind: 'turret', ox: -bW * 0.16, oy:  bH * 0.22, r: 21, hp: 580, maxHp: 580, col: '#ff7038', recoil: 0 },
+        { kind: 'turret', ox:  bW * 0.16, oy:  bH * 0.22, r: 21, hp: 580, maxHp: 580, col: '#ff7038', recoil: 0 },
+        { kind: 'vls',    ox: -bW * 0.27, oy: -bH * 0.14, r: 20, hp: 620, maxHp: 620, col: '#ff3848', recoil: 0 },
+        { kind: 'vls',    ox:  bW * 0.27, oy: -bH * 0.14, r: 20, hp: 620, maxHp: 620, col: '#ff3848', recoil: 0 }
       ] : null
     };
   }
@@ -505,6 +514,44 @@ export class V1ShowcaseEngine {
       if (s.comboTimer > 0) { s.comboTimer -= dt; if (s.comboTimer <= 0) s.combo = 1; }
     }
 
+    // ★ 초거대 보스 2.6초 연쇄 대폭발 시네마틱 시퀀스!
+    if (s.bossDying) {
+      const bd = s.bossDying;
+      bd.timer -= dt;
+      bd.boomCd -= dt;
+      bd.y += 14 * dt;
+      bd.tilt += 0.08 * dt;
+      s.trauma = Math.max(s.trauma, 0.45);
+      if (bd.boomCd <= 0) {
+        bd.boomCd = 0.18;
+        const rx = bd.x + (Math.random() - 0.5) * bd.w * 0.82;
+        const ry = bd.y + (Math.random() - 0.5) * bd.h * 0.72;
+        this.spawnExplosion(rx, ry, 105 + Math.random() * 65, true);
+        audio.play('exp_big', { vol: 0.78, pitchMin: 0.78, pitchMax: 1.05, minGapMs: 110 });
+      }
+      for (let i = s.explosions.length - 1; i >= 0; i--) {
+        s.explosions[i].age += dt;
+        if (s.explosions[i].age >= s.explosions[i].dur) s.explosions.splice(i, 1);
+      }
+      for (let i = s.smoke.length - 1; i >= 0; i--) {
+        const sm = s.smoke[i]; sm.x += sm.vx * dt; sm.y += sm.vy * dt; sm.r += dt * 20; sm.life -= dt * 0.9;
+        if (sm.life <= 0) s.smoke.splice(i, 1);
+      }
+      for (let i = s.sparks.length - 1; i >= 0; i--) {
+        const sp = s.sparks[i]; sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.life -= dt;
+        if (sp.life <= 0) s.sparks.splice(i, 1);
+      }
+      if (bd.timer <= 0) {
+        audio.play('nuke', { vol: 0.95, minGapMs: 80 });
+        s.flashAlpha = 0.95; s.flashColor = '#fff5d8';
+        s.bossDying = null;
+        this.running = false;
+        audio.stopBgm();
+        this.cb.onFinish && this.cb.onFinish({ victory: true, mode: s.mode, score: Math.round(s.score) });
+      }
+      return;
+    }
+
     // Slow, weighty low-altitude map scrolling
     const mapSpeed = s.mode === 'bullethell' ? 38 : (s.mode === 'cyberpunk' ? 14 : 9);
     s.mapY += mapSpeed * eDt;
@@ -548,21 +595,66 @@ export class V1ShowcaseEngine {
       }
     }
 
-    // Spawn enemies or Boss
+    // ★ 군사 편대 전술 스폰 (V-자 고속 편대 / 측면 포위 건십 / 전략 폭격기 호위 편대 / 저격 요격기)
     if (!s.bossSpawned && s.kills >= s.bossThreshold) {
       this.spawnBoss();
     } else if (!s.bossSpawned) {
       s.spawnCd -= eDt;
-      if (s.spawnCd <= 0 && s.enemies.length < 12) {
-        s.spawnCd = s.mode === 'bullethell' ? 0.55 : 0.78;
-        const cnt = s.mode === 'bullethell' ? 3 : 2;
-        for (let k = 0; k < cnt; k++) {
-          const spec = ENEMY_POOL[Math.floor(Math.random() * ENEMY_POOL.length)];
-          s.enemies.push({
-            spec, x: 44 + Math.random() * (this.W - 88), y: -60 - k * 42,
-            hp: spec.hp, maxHp: spec.hp, age: Math.random() * 5,
-            fireCd: 0.5 + Math.random() * spec.fire, hitFlash: 0
+      if (s.spawnCd <= 0 && s.enemies.length < 13) {
+        s.waveCounter++;
+        const pat = s.waveCounter % 4;
+        if (s.mode === 'military' && pat === 1) {
+          // 1) V-자 고속 요격 편대 5기 동시 출격!
+          s.spawnCd = 2.1;
+          const cx = 85 + Math.random() * (this.W - 170);
+          const spec = ENEMY_POOL[0];
+          [-2, -1, 0, 1, 2].forEach(k => {
+            s.enemies.push({
+              spec, x: Math.max(28, Math.min(this.W - 28, cx + k * 34)), y: -45 - Math.abs(k) * 32,
+              hp: spec.hp, maxHp: spec.hp, age: 0, fireCd: 0.75 + Math.abs(k) * 0.12,
+              hitFlash: 0, recoilY: 0, tactic: 'vform', vx: k * 14
+            });
           });
+        } else if (s.mode === 'military' && pat === 2) {
+          // 2) 좌·우 측면 기습 포위 건십 2기 (측면에서 진입해 정지 사격!)
+          s.spawnCd = 2.4;
+          const spec = ENEMY_POOL[2];
+          [-1, 1].forEach(side => {
+            s.enemies.push({
+              spec, x: side < 0 ? -36 : this.W + 36, y: 110 + Math.random() * 90,
+              tx: side < 0 ? 64 : this.W - 64, ty: 145 + Math.random() * 60,
+              hp: spec.hp * 1.15, maxHp: spec.hp * 1.15, age: 0, fireCd: 0.9,
+              hitFlash: 0, recoilY: 0, tactic: 'flank', hoverTime: 4.5
+            });
+          });
+        } else if (s.mode === 'military' && pat === 3) {
+          // 3) 고고도 중장갑 전략 폭격기 + 좌우 호위기 (격파 시 보급 상자 드롭!)
+          s.spawnCd = 2.6;
+          const bx = 95 + Math.random() * (this.W - 190);
+          const bomber = ENEMY_POOL[5];
+          s.enemies.push({
+            spec: bomber, x: bx, y: -70, hp: bomber.hp * 1.25, maxHp: bomber.hp * 1.25,
+            age: 0, fireCd: 0.85, hitFlash: 0, recoilY: 0, tactic: 'bomber', dropCrate: true
+          });
+          [-54, 54].forEach(ox => {
+            s.enemies.push({
+              spec: ENEMY_POOL[1], x: Math.max(32, Math.min(this.W - 32, bx + ox)), y: -35,
+              hp: ENEMY_POOL[1].hp, maxHp: ENEMY_POOL[1].hp, age: 0, fireCd: 1.0,
+              hitFlash: 0, recoilY: 0, tactic: 'escort'
+            });
+          });
+        } else {
+          // 4) 정찰·미사일·저격 혼합 편대
+          s.spawnCd = s.mode === 'bullethell' ? 0.55 : 0.92;
+          const cnt = s.mode === 'bullethell' ? 3 : 2;
+          for (let k = 0; k < cnt; k++) {
+            const spec = ENEMY_POOL[Math.floor(Math.random() * ENEMY_POOL.length)];
+            s.enemies.push({
+              spec, x: 44 + Math.random() * (this.W - 88), y: -60 - k * 42,
+              hp: spec.hp, maxHp: spec.hp, age: Math.random() * 5,
+              fireCd: 0.5 + Math.random() * spec.fire, hitFlash: 0, recoilY: 0, tactic: 'standard'
+            });
+          }
         }
       }
     }
@@ -613,9 +705,26 @@ export class V1ShowcaseEngine {
       const e = s.enemies[i];
       e.age += eDt;
       if (e.hitFlash > 0) e.hitFlash -= dt;
-      e.y += e.spec.spd * slowFac * eDt;
-      if (e.spec.role === 'dart') e.x += Math.sin(e.age * 3.5) * 95 * eDt;
-      e.x = Math.max(28, Math.min(this.W - 28, e.x));
+      if (e.recoilY > 0) e.recoilY = Math.max(0, e.recoilY - dt * 28);
+
+      // 전술별 기동 패턴 (측면 포위 정지 / V-자 편대 / 일반 기동)
+      if (e.tactic === 'flank') {
+        if (e.hoverTime > 0) {
+          e.x += (e.tx - e.x) * Math.min(1, eDt * 3.8);
+          e.y += (e.ty - e.y) * Math.min(1, eDt * 3.8);
+          e.hoverTime -= eDt;
+        } else {
+          e.y += 160 * eDt;
+        }
+      } else if (e.tactic === 'vform') {
+        e.y += e.spec.spd * 1.18 * slowFac * eDt;
+        e.x += (e.vx || 0) * eDt;
+        e.x = Math.max(24, Math.min(this.W - 24, e.x));
+      } else {
+        e.y += e.spec.spd * slowFac * eDt;
+        if (e.spec.role === 'dart') e.x += Math.sin(e.age * 3.5) * 95 * eDt;
+        e.x = Math.max(28, Math.min(this.W - 28, e.x));
+      }
 
       e.fireCd -= eDt * slowFac;
       if (e.fireCd <= 0 && e.y > 24 && e.y < this.H * 0.68) {
@@ -635,11 +744,16 @@ export class V1ShowcaseEngine {
         }
       }
 
-      // Bullet hits on enemy
+      // Bullet hits on enemy + 방향성 금속 파편 스파크 + 피격 반동!
       for (let bi = s.bullets.length - 1; bi >= 0; bi--) {
         const b = s.bullets[bi];
         if (Math.hypot(b.x - e.x, b.y - e.y) < e.spec.sz * 0.45) {
-          e.hp -= b.dmg; e.hitFlash = 0.06;
+          e.hp -= b.dmg; e.hitFlash = 0.06; e.recoilY = Math.min(5, (e.recoilY || 0) + 2.5);
+          // 강철 장갑에 탄환이 튀는 방향성 백열 스파크!
+          for (let sk = 0; sk < 3; sk++) {
+            const sa = Math.PI * 0.5 + (Math.random() - 0.5) * 1.6;
+            s.sparks.push({ x: b.x, y: b.y, vx: Math.cos(sa) * (90 + Math.random() * 110), vy: Math.sin(sa) * (70 + Math.random() * 90), col: sk === 0 ? '#ffffff' : '#ffcf56', life: 0.18 + Math.random() * 0.1 });
+          }
           if (b.chain && b.chain > 0) {
             audio.play('thunder', { vol: 0.42, pitchMin: 0.9, pitchMax: 1.15, minGapMs: 140 });
             let cx = e.x, cy = e.y;
@@ -674,6 +788,9 @@ export class V1ShowcaseEngine {
         } else if (s.mode === 'bullethell') {
           s.hyperGauge = Math.min(100, s.hyperGauge + 2.5);
         }
+        if (e.dropCrate) {
+          s.pickups.push({ x: e.x, y: e.y, type: 'supply' });
+        }
         s.enemies.splice(i, 1);
 
         // Version B Roguelite Tactical Draft trigger!
@@ -686,13 +803,28 @@ export class V1ShowcaseEngine {
       } else if (e.y > this.H + 60) s.enemies.splice(i, 1);
     }
 
+    // 보급 상자 수령 (전략 폭격기 격파 보상 -> 실드 회복 + 필살기 게이지 대폭 충전!)
+    for (let i = s.pickups.length - 1; i >= 0; i--) {
+      const pk = s.pickups[i];
+      pk.y += 90 * dt;
+      if (Math.hypot(pk.x - p.x, pk.y - p.y) < 38) {
+        p.hp = Math.min(p.maxHp, p.hp + 45);
+        s.skills.nuke = Math.min(100, s.skills.nuke + 35);
+        s.skills.barrage = Math.min(100, s.skills.barrage + 45);
+        audio.play('graze', { vol: 0.85, pitchMin: 0.85, pitchMax: 0.95 });
+        this.cb.onAlert && this.cb.onAlert('📦 전술 보급 확보! 실드 +45 · 필살기 급속 충전!', false);
+        s.pickups.splice(i, 1);
+      } else if (pk.y > this.H + 30) s.pickups.splice(i, 1);
+    }
+
     // Boss update
     if (s.boss) {
       const b = s.boss;
       b.age += eDt;
       if (b.hitFlash > 0) b.hitFlash -= dt;
-      if (b.y < b.targetY) b.y += 68 * eDt;
-      else b.x = this.W * 0.5 + Math.sin(b.age * 0.75) * (this.W * 0.22);
+      if (b.recoilY > 0) b.recoilY = Math.max(0, b.recoilY - dt * 24);
+      if (b.y < b.targetY) b.y += 58 * eDt;
+      else b.x = this.W * 0.5 + Math.sin(b.age * 0.65) * (this.W * (s.mode === 'military' ? 0.08 : 0.22));
 
       // Version A Destructible Hardpoints
       if (b.parts) {
@@ -755,25 +887,32 @@ export class V1ShowcaseEngine {
         }
       }
 
-      // Player bullet hits on boss hull
+      // Player bullet hits on boss hull + 금속 스파크 + 반동
       for (let bi = s.bullets.length - 1; bi >= 0; bi--) {
         const bl = s.bullets[bi];
-        if (Math.hypot(bl.x - b.x, bl.y - b.y) < b.size * 0.40) {
+        if (Math.hypot(bl.x - b.x, bl.y - b.y) < (b.h || b.size) * 0.44) {
           this.hitBoss(bl.dmg, false);
+          b.recoilY = Math.min(4, (b.recoilY || 0) + 1.4);
+          for (let sk = 0; sk < 2; sk++) {
+            s.sparks.push({ x: bl.x, y: bl.y, vx: (Math.random() - 0.5) * 160, vy: 60 + Math.random() * 110, col: '#ffe078', life: 0.16 });
+          }
           s.bullets.splice(bi, 1);
         }
       }
 
       if (b.hp <= 0) {
-        audio.play('nuke', { vol: 0.95, minGapMs: 80 });
-        s.flashAlpha = 0.9; s.flashColor = '#fff2cc';
+        audio.play('exp_big', { vol: 0.95, minGapMs: 60 });
         s.trauma = 1.0; this.triggerHitstop(0.08);
-        this.spawnExplosion(b.x, b.y, 230, true);
-        s.score += 15000 * s.combo;
-        s.boss = null; s.eBullets = []; s.beams = [];
-        this.running = false;
-        audio.stopBgm();
-        this.cb.onFinish && this.cb.onFinish({ victory: true, mode: s.mode, score: Math.round(s.score) });
+        this.spawnExplosion(b.x, b.y, 190, true);
+        s.score += 18000 * s.combo;
+        s.eBullets = []; s.beams = [];
+        // ★ 2.6초 초거대 공중요새 연쇄 대폭발 시네마틱 진입!
+        s.bossDying = {
+          sprite: b.sprite, x: b.x, y: b.y, w: b.w || b.size, h: b.h || b.size,
+          timer: 2.6, boomCd: 0.12, tilt: 0
+        };
+        s.boss = null;
+        this.cb.onAlert && this.cb.onAlert('💥 초거대 공중 요새 격침! 연쇄 대폭발 발생!', true);
         return;
       }
     }
@@ -918,38 +1057,81 @@ export class V1ShowcaseEngine {
       const im = this.img(e.spec.sprite);
       ctx.save();
       if (e.hitFlash > 0) ctx.filter = 'brightness(2.8)';
-      if (im) ctx.drawImage(im, e.x - e.spec.sz / 2, e.y - e.spec.sz / 2, e.spec.sz, e.spec.sz);
+      if (im) ctx.drawImage(im, e.x - e.spec.sz / 2, e.y - e.spec.sz / 2 - (e.recoilY || 0), e.spec.sz, e.spec.sz);
       ctx.restore();
     }
 
-    // 4) AAA Colossal Boss with MASSIVE Ground Shadow + Destructible Hardpoints
+    // 보급 상자 렌더링
+    for (const pk of s.pickups) {
+      ctx.save();
+      ctx.fillStyle = '#28e88a'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+      ctx.fillRect(pk.x - 13, pk.y - 13, 26, 26); ctx.strokeRect(pk.x - 13, pk.y - 13, 26, 26);
+      ctx.fillStyle = '#04120a'; ctx.font = '900 13px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('+', pk.x, pk.y + 5);
+      ctx.restore();
+    }
+
+    // 4) ★ 100배 웅장한 초거대 공중 요새 보스 (화면 가득 1536x1024 + 거대 지상 그림자 + 8발 후방 제트 화염 + 회전 중포탑 4기!)
+    const drawFortress = (obj, tilt = 0) => {
+      const bw = obj.w || obj.size, bh = obj.h || obj.size;
+      const ry = obj.recoilY || 0;
+      ctx.save();
+      ctx.translate(obj.x, obj.y - ry);
+      if (tilt) ctx.rotate(tilt);
+
+      // Colossal ground shadow cast hundreds of meters below!
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+      ctx.beginPath();
+      ctx.ellipse(26, 44, bw * 0.46, bh * 0.40, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 8 Blazing Rear Turbofan Afterburner Flames (Version A)
+      if (s.mode === 'military') {
+        [-0.29, -0.20, -0.13, -0.06, 0.06, 0.13, 0.20, 0.29].forEach(rx => {
+          const fl = 20 + Math.random() * 18;
+          const fx = rx * bw, fy = -bh * 0.42;
+          const fg = ctx.createLinearGradient(fx, fy, fx, fy - fl);
+          fg.addColorStop(0, '#ffffff'); fg.addColorStop(0.35, '#ff8818'); fg.addColorStop(1, 'rgba(255,40,0,0)');
+          ctx.fillStyle = fg;
+          ctx.beginPath(); ctx.moveTo(fx - 5, fy); ctx.lineTo(fx + 5, fy); ctx.lineTo(fx, fy - fl); ctx.closePath(); ctx.fill();
+        });
+      }
+
+      const bim = this.img(obj.sprite);
+      if (obj.hitFlash > 0) ctx.filter = 'brightness(2.0)';
+      if (bim) ctx.drawImage(bim, -bw / 2, -bh / 2, bw, bh);
+      ctx.filter = 'none';
+      ctx.restore();
+    };
+
+    if (s.bossDying) drawFortress(s.bossDying, s.bossDying.tilt);
     if (s.boss) {
       const b = s.boss;
-      // Colossal ground shadow giving true aerial weight!
-      ctx.save();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
-      ctx.beginPath();
-      ctx.ellipse(b.x + 28, b.y + 38, b.size * 0.48, b.size * 0.34, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      const bim = this.img(b.sprite);
-      ctx.save();
-      if (b.hitFlash > 0) ctx.filter = 'brightness(2.2)';
-      if (bim) ctx.drawImage(bim, b.x - b.size / 2, b.y - b.size / 2, b.size, b.size);
-      ctx.restore();
+      drawFortress(b, 0);
 
       if (b.parts) {
+        const tImg = this.img('assets/sprites/v11_turret_heavy.png');
         for (const pt of b.parts) {
-          const px = b.x + pt.ox, py = b.y + pt.oy;
+          const px = b.x + pt.ox, py = b.y + pt.oy - (b.recoilY || 0);
           if (pt.hp <= 0) {
-            ctx.fillStyle = 'rgba(10, 6, 4, 0.88)';
-            ctx.beginPath(); ctx.arc(px, py, pt.r * 0.55, 0, Math.PI * 2); ctx.fill();
+            // 파괴된 부위: 검게 탄 크레이터 + 일렁이는 주황 화염!
+            ctx.fillStyle = 'rgba(10, 6, 4, 0.9)';
+            ctx.beginPath(); ctx.arc(px, py, pt.r * 0.58, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = Math.random() < 0.5 ? 'rgba(255, 110, 20, 0.85)' : 'rgba(255, 210, 70, 0.8)';
+            ctx.beginPath(); ctx.arc(px + (Math.random() - 0.5) * 4, py + (Math.random() - 0.5) * 4, pt.r * 0.34, 0, Math.PI * 2); ctx.fill();
           } else {
-            ctx.strokeStyle = pt.col; ctx.lineWidth = 2;
-            ctx.beginPath(); ctx.arc(px, py, pt.r * 0.72, 0, Math.PI * 2); ctx.stroke();
-            ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(px - 16, py - pt.r - 6, 32, 4);
-            ctx.fillStyle = pt.col; ctx.fillRect(px - 16, py - pt.r - 6, 32 * (pt.hp / pt.maxHp), 4);
+            if (pt.kind === 'turret' && tImg) {
+              ctx.save();
+              ctx.translate(px, py);
+              ctx.rotate(Math.atan2(p.y - py, p.x - px) - Math.PI / 2);
+              ctx.drawImage(tImg, -pt.r * 1.15, -pt.r * 1.15, pt.r * 2.3, pt.r * 2.3);
+              ctx.restore();
+            } else {
+              ctx.strokeStyle = pt.col; ctx.lineWidth = 2.2;
+              ctx.beginPath(); ctx.arc(px, py, pt.r * 0.72, 0, Math.PI * 2); ctx.stroke();
+            }
+            ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(px - 17, py - pt.r - 7, 34, 4.5);
+            ctx.fillStyle = pt.col; ctx.fillRect(px - 17, py - pt.r - 7, 34 * (pt.hp / pt.maxHp), 4.5);
           }
         }
       }

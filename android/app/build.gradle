@@ -15,8 +15,8 @@ android {
         applicationId 'com.playzip.skyaegis'
         minSdk 26
         targetSdk 36
-        versionCode 7
-        versionName '1.0.0-3versions'
+        versionCode 8
+        versionName '1.1.0-dreadnought'
         manifestPlaceholders = [launcherLabel: '@string/app_name']
     }
 
